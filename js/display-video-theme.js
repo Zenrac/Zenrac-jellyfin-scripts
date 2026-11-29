@@ -2,6 +2,19 @@
     Display video themes for items on their detail pages. Supports OP/ED ordering for anime.
 */
 
+if (!document.getElementById('themeVideoControlsFix')) {
+    const style = document.createElement('style');
+    style.id = 'themeVideoControlsFix';
+    style.textContent = `
+        video.themeVideo[controls]::-webkit-media-controls,
+        video.themeVideo[controls]::-webkit-media-controls-enclosure,
+        video.themeVideo[controls]::-webkit-media-controls-panel {
+            display: flex !important;
+        }
+    `;
+    document.head.appendChild(style);
+}
+
 let themeInterval = null;
 
 function initVideoThemes() {
@@ -15,7 +28,6 @@ function initVideoThemes() {
 
     if (existingElements) {
         var isHidden = existingElements.clientWidth === 0 && existingElements.clientHeight === 0;
-
 
         if (isHidden) {
             document.querySelectorAll('#videoThemesSection').forEach(e => e.remove());
@@ -74,17 +86,18 @@ function initVideoThemes() {
             borderRadius: '12px',
             boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
             overflow: 'hidden',
+            background: '#000',
             transform: 'scale(0.8)',
             transition: 'transform 0.3s'
         });
 
         const container = document.createElement('div');
-        container.className = 'videoPlayerContainer themeVideoPlayerContainer';
+        container.className = 'themeVideoPlayerContainer';
         container.style.width = '100%';
         container.style.height = '100%';
 
         const video = document.createElement('video');
-        video.className = 'htmlvideoplayer';
+        video.className = 'themeVideo';
         video.src = videoSrc;
         video.poster = poster;
         video.autoplay = true;
@@ -94,7 +107,7 @@ function initVideoThemes() {
         video.crossOrigin = 'anonymous';
         video.style.width = '100%';
         video.style.height = '100%';
-        video.style.objectFit = 'cover';
+        video.style.objectFit = 'contain';
 
         container.appendChild(video);
         wrapper.appendChild(container);
@@ -107,6 +120,10 @@ function initVideoThemes() {
         });
 
         function close() {
+            video.pause();
+            video.removeAttribute('src');
+            video.load();
+
             overlay.style.opacity = '0';
             wrapper.style.transform = 'scale(0.8)';
             setTimeout(() => overlay.remove(), 300);
@@ -166,7 +183,6 @@ function initVideoThemes() {
                         return a._order - b._order;
                     });
 
-
                 videos.forEach(item => {
                     const poster = `${baseUrl}/Items/${item.Id}/Images/Primary?fillHeight=267&fillWidth=474&quality=96`;
                     const mediaSourceId = item.MediaSources?.[0]?.Id || item.Id;
@@ -215,7 +231,6 @@ function initVideoThemes() {
                     container.textContent = 'No video themes found.';
                 }
 
-                // Stop polling once themes are loaded
                 if (themeInterval) {
                     clearInterval(themeInterval);
                     themeInterval = null;
@@ -234,10 +249,8 @@ function startThemePolling() {
     }, 500);
 }
 
-// Start polling on page load
 startThemePolling();
 
-// Navigation hooks to restart polling if needed
 const originalPushState = history.pushState;
 history.pushState = function (...args) {
     const result = originalPushState.apply(this, args);
