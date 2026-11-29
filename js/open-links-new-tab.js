@@ -97,7 +97,9 @@ function getHeaderButtonUrl(target) {
 }
 
 function handleNewTab(e) {
-    if (!e.ctrlKey && e.button !== 1 && !e.metaKey && e.key !== 's') return;
+    if (!(e.target instanceof Element)) return;
+    if (e.button > 1) return;
+    if (!e.ctrlKey && !e.metaKey && e.button !== 1) return;
 
     const url = getHeaderButtonUrl(e.target) || getJellyfinLinkUrl(getActionHref(e.target));
     if (!url) return;
