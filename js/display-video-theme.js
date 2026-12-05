@@ -65,6 +65,10 @@ function initVideoThemes() {
     listChildren.insertAdjacentElement('afterend', section);
 
     function showVideoPopup(videoSrc, poster) {
+        document.querySelectorAll('video, audio').forEach(media => {
+            if (!media.paused) media.pause();
+        });
+
         const overlay = document.createElement('div');
         Object.assign(overlay.style, {
             position: 'fixed',

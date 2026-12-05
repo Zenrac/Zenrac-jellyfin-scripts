@@ -8,7 +8,6 @@
 
   const CFG = {
     syncInterval: 1000,
-    observeLag: 500,
     userActionWindow: 3000,
     seekThreshold: 5,
     pausedSeekThreshold: 0.5,
@@ -21,11 +20,14 @@
     ownPauseWindow: 1000,
     activeWithinSeconds: 960,
     apiTimeout: 10000,
+    sessionsTimeout: 5000,
     sessionsTtl: 500,
     streamTimeout: 30000,
     scriptTimeout: 15000,
     retryBaseDelay: 2000,
     retryMaxDelay: 30000,
+    pollRetryMaxDelay: 8000,
+    reportIntervalGuess: 10,
     cardPollInterval: 1000,
     hlsUrl: "https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js",
     hlsIntegrity: "sha384-9v3HcdYrO3D+OPDTjZ40RXocgE4GtXVCd3/mCS62JsM93JXgI1afJVuwjFvsu6ni",
@@ -102,6 +104,11 @@
     #spectator-mode > header > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #spectator-mode .spectator-btns { display: flex; gap: 4px; flex: none; align-items: center; }
     #spectator-mode video { width: 100%; flex: 1; min-height: 0; background: #000; }
+    #spectator-mode video::-webkit-media-controls,
+    #spectator-mode video::-webkit-media-controls-enclosure,
+    #spectator-mode video::-webkit-media-controls-panel {
+      display: flex !important; opacity: 1 !important; visibility: visible !important;
+    }
     #spectator-mode .spectator-controls { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; }
     #spectator-mode .spectator-controls label { display: flex; gap: 6px; align-items: center; }
     #spectator-mode .spectator-controls select {
@@ -137,7 +144,16 @@
 
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, Math.max(lo, hi)));
   const ticksToSec = (t) => (t ?? 0) / 10000000;
-  const newRemoteRef = () => ({ ticks: null, at: 0, paused: null });
+
+  const newRemoteRef = () => ({
+    sessionId: null,
+    ticks: null,
+    paused: null,
+    checkIn: null,
+    at: 0,
+    uncertainty: 0,
+    maxSec: Infinity
+  });
 
   function readJson(key) {
     try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
@@ -200,14 +216,15 @@
     });
   }
 
-  function decideSync({ diff, remotePaused, seeking, ready, sinceSeek, videoPaused }) {
+  function decideSync({ diff, remotePaused, seeking, ready, sinceSeek, videoPaused, uncertainty = 0 }) {
     const abs = Math.abs(diff);
+    const slack = remotePaused ? 0 : uncertainty;
+    const seekLimit = (remotePaused ? CFG.pausedSeekThreshold : CFG.seekThreshold) + slack;
     const out = { seek: false, rate: null, play: null };
     if (!seeking && ready) {
-      const limit = remotePaused ? CFG.pausedSeekThreshold : CFG.seekThreshold;
-      if (abs > limit && sinceSeek > CFG.seekCooldown) out.seek = true;
-      if (remotePaused || abs > CFG.seekThreshold || abs < CFG.softSyncDeadband) out.rate = 1;
-      else if (abs > CFG.softSyncThreshold) out.rate = 1 + (diff > 0 ? CFG.softSyncRate : -CFG.softSyncRate);
+      if (abs > seekLimit && sinceSeek > CFG.seekCooldown) out.seek = true;
+      if (remotePaused || abs > seekLimit || abs < CFG.softSyncDeadband + slack) out.rate = 1;
+      else if (abs > CFG.softSyncThreshold + slack) out.rate = 1 + (diff > 0 ? CFG.softSyncRate : -CFG.softSyncRate);
     }
     if (remotePaused && !videoPaused) out.play = "pause";
     else if (!remotePaused && videoPaused) out.play = "play";
@@ -250,9 +267,15 @@
     if (cache.promise && Date.now() - cache.at < CFG.sessionsTtl) return cache.promise;
 
     const promise = (async () => {
-      const r = await apiFetch(`/Sessions?ActiveWithinSeconds=${CFG.activeWithinSeconds}`);
+      const sentAt = Date.now();
+      const r = await apiFetch(`/Sessions?ActiveWithinSeconds=${CFG.activeWithinSeconds}`, {
+        timeout: CFG.sessionsTimeout
+      });
+      const receivedAt = Date.now();
       if (!r.ok) throw new Error(`sessions fetch failed: ${r.status}`);
-      return r.json();
+      const list = await r.json();
+      list.snapshotAt = (sentAt + receivedAt) / 2;
+      return list;
     })();
 
     sessionsCache = { at: Date.now(), promise };
@@ -493,12 +516,15 @@
     let lastKey = null;
     let lastSession = null;
     let lastSeek = 0;
+    let seekTarget = null;
     let remoteRef = newRemoteRef();
+    let lastSnapshotAt = 0;
     let loadedItemId = null;
     let chosen = { audio: null, subtitle: undefined };
     let lockedSessionId = null;
     let sessionListKey = "";
     let failCount = 0;
+    let pollFailCount = 0;
     let nextRetryAt = 0;
     let title = "";
     let deviceNote = "";
@@ -526,8 +552,16 @@
       refreshStatus(null);
     };
 
-    const seekTo = (seconds) => {
+    const seekTo = (seconds, reason = "") => {
+      console.debug(LOG, "seek", {
+        reason,
+        to: Number(seconds.toFixed(1)),
+        from: Number(video.currentTime.toFixed(1)),
+        anchorAge: remoteRef.at ? Number(((Date.now() - remoteRef.at) / 1000).toFixed(1)) : null,
+        uncertainty: Number(remoteRef.uncertainty.toFixed(1))
+      });
       ownSeekUntil = Date.now() + CFG.ownSeekWindow;
+      seekTarget = seconds;
       video.currentTime = seconds;
       lastSeek = Date.now();
     };
@@ -549,6 +583,7 @@
 
     const teardownStream = () => {
       lastKey = null;
+      seekTarget = null;
       hls?.destroy();
       hls = null;
       pauseOwn();
@@ -558,9 +593,14 @@
       stopTranscode();
     };
 
+    const resetRemote = () => {
+      remoteRef = newRemoteRef();
+      lastSnapshotAt = 0;
+    };
+
     const unload = () => {
       teardownStream();
-      remoteRef = newRemoteRef();
+      resetRemote();
       loadedItemId = null;
     };
 
@@ -568,6 +608,13 @@
       lastKey = null;
       failCount += 1;
       const delay = Math.min(CFG.retryMaxDelay, CFG.retryBaseDelay * 2 ** (failCount - 1));
+      nextRetryAt = Date.now() + delay;
+      status.textContent = `${message} (retrying in ${Math.round(delay / 1000)}s)`;
+    };
+
+    const pollFailed = (message) => {
+      pollFailCount += 1;
+      const delay = Math.min(CFG.pollRetryMaxDelay, CFG.retryBaseDelay * 2 ** (pollFailCount - 1));
       nextRetryAt = Date.now() + delay;
       status.textContent = `${message} (retrying in ${Math.round(delay / 1000)}s)`;
     };
@@ -603,6 +650,7 @@
 
     async function getSession() {
       const sessions = await fetchSessions();
+      const snapshotAt = sessions.snapshotAt ?? Date.now();
       const playing = sessions.filter((s) => s.UserName === targetUser && s.NowPlayingItem);
 
       let session = null;
@@ -619,19 +667,45 @@
         if (session) lockedSessionId = session.Id;
       }
       updateSessionSelect(playing);
-      return session;
+      return { session, snapshotAt };
     }
 
-    function remotePosition(session) {
-      const ticks = session.PlayState?.PositionTicks ?? 0;
-      const paused = !!session.PlayState?.IsPaused;
-      if (ticks !== remoteRef.ticks || paused !== remoteRef.paused) {
-        remoteRef = { ticks, at: Date.now() - CFG.observeLag, paused };
-      }
-      const pos = ticksToSec(ticks);
-      if (paused) return pos;
+    function observeRemote(session, snapshotAt) {
+      const state = session.PlayState ?? {};
+      const ticks = state.PositionTicks ?? 0;
+      const paused = !!state.IsPaused;
+      const checkIn = session.LastPlaybackCheckIn ?? null;
+      const sameSession = remoteRef.sessionId === session.Id;
 
-      return pos + (Date.now() - remoteRef.at) / 1000;
+      if (sameSession && snapshotAt <= lastSnapshotAt) return;
+      const previous = sameSession ? lastSnapshotAt : 0;
+      lastSnapshotAt = snapshotAt;
+
+      if (
+        sameSession &&
+        ticks === remoteRef.ticks &&
+        paused === remoteRef.paused &&
+        checkIn === remoteRef.checkIn
+      ) return;
+
+      const gap = previous ? snapshotAt - previous : Infinity;
+      const windowMs = Math.min(gap, CFG.reportIntervalGuess * 1000);
+      remoteRef = {
+        sessionId: session.Id,
+        ticks,
+        paused,
+        checkIn,
+        at: snapshotAt - windowMs / 2,
+        uncertainty: windowMs / 2000,
+        maxSec: ticksToSec(session.NowPlayingItem?.RunTimeTicks) || Infinity
+      };
+    }
+
+    function remotePosition(now = Date.now()) {
+      if (remoteRef.ticks == null) return 0;
+      const pos = ticksToSec(remoteRef.ticks);
+      if (remoteRef.paused) return pos;
+      return Math.min(pos + Math.max(0, now - remoteRef.at) / 1000, remoteRef.maxSec);
     }
 
     function keyOf(session) {
@@ -812,12 +886,12 @@
         teardownStream();
         playSessionId = info.PlaySessionId;
         ownSeekUntil = Date.now() + CFG.ownSeekWindow;
-        await attachStream(url, Hls, Math.max(0, remotePosition(session)), signal);
+        await attachStream(url, Hls, Math.max(0, remotePosition()), signal);
       }
       if (stale()) return;
 
-      const target = remotePosition(session);
-      if (Math.abs(video.currentTime - target) > CFG.startSeekTolerance) seekTo(target);
+      const target = remotePosition();
+      if (Math.abs(video.currentTime - target) > CFG.startSeekTolerance) seekTo(target, "start");
       lastSeek = Date.now();
 
       if (session.PlayState?.IsPaused) pauseOwn();
@@ -836,8 +910,19 @@
       syncing = true;
       const { signal } = run;
       try {
-        const session = await getSession();
+        let polled;
+        try {
+          polled = await getSession();
+        } catch (error) {
+          if (disposed || signal.aborted) return;
+          console.error(LOG, "sessions poll failed", error);
+          pollFailed(`Error: ${error.message}`);
+          return;
+        }
         if (disposed || signal.aborted) return;
+        pollFailCount = 0;
+
+        const { session, snapshotAt } = polled;
         lastSession = session ?? null;
         const item = session?.NowPlayingItem;
 
@@ -855,13 +940,16 @@
         const reasons = [].concat(session.TranscodingInfo?.TranscodeReasons ?? []);
         userNote = method ? `user: ${method}${method === "Transcode" && reasons.length ? ` (${reasons.join(", ")})` : ""}` : "";
 
-        if (keyOf(session) !== lastKey) {
-          if (item.Id !== loadedItemId) remoteRef = newRemoteRef();
+        const newKey = keyOf(session) !== lastKey;
+        if (newKey && item.Id !== loadedItemId) resetRemote();
+        observeRemote(session, snapshotAt);
+
+        if (newKey) {
           await startPlayback(session, signal);
           return;
         }
 
-        const remote = remotePosition(session);
+        const remote = remotePosition();
         const diff = remote - video.currentTime;
         const remotePaused = !!session.PlayState?.IsPaused;
 
@@ -872,9 +960,10 @@
             seeking: video.seeking,
             ready: video.readyState >= 2,
             sinceSeek: Date.now() - lastSeek,
-            videoPaused: video.paused
+            videoPaused: video.paused,
+            uncertainty: remoteRef.uncertainty
           });
-          if (d.seek) seekTo(remote);
+          if (d.seek) seekTo(remote, `drift ${diff >= 0 ? "+" : "-"}${Math.abs(diff).toFixed(1)}s`);
           if (d.rate != null) video.playbackRate = d.rate;
           if (d.play === "pause") pauseOwn();
           else if (d.play === "play" && !video.ended) await safePlay();
@@ -895,6 +984,7 @@
       run = new AbortController();
       lastKey = null;
       failCount = 0;
+      pollFailCount = 0;
       nextRetryAt = 0;
       status.textContent = "Reloading stream...";
       synchronize();
@@ -903,14 +993,26 @@
     const resync = () => {
       setFollow(true);
       if (!lastKey || !lastSession?.NowPlayingItem) return;
-      seekTo(remotePosition(lastSession));
+      seekTo(remotePosition(), "manual resync");
     };
 
     const markUserAction = () => { userActionUntil = Date.now() + CFG.userActionWindow; };
     video.addEventListener("pointerdown", markUserAction);
     video.addEventListener("pointerup", markUserAction);
     video.addEventListener("keydown", markUserAction);
-    video.addEventListener("seeked", () => { lastSeek = Date.now(); });
+    video.addEventListener("seeked", () => {
+      lastSeek = Date.now();
+      if (seekTarget != null) {
+        const landed = video.currentTime;
+        if (Math.abs(landed - seekTarget) > CFG.startSeekTolerance) {
+          console.warn(LOG, "seek landed off target", {
+            target: Number(seekTarget.toFixed(1)),
+            landed: Number(landed.toFixed(1))
+          });
+        }
+        seekTarget = null;
+      }
+    });
     video.addEventListener("seeking", () => {
       if (Date.now() < ownSeekUntil) { ownSeekUntil = 0; return; }
       if (lastKey && follow && Date.now() < userActionUntil) setFollow(false);

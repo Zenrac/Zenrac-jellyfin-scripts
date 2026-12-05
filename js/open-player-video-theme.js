@@ -2,7 +2,22 @@
     When playing a video theme song (Settings > Display > Theme videos), adds a button to open the video player in a popup overlay.
 */
 
+if (!document.getElementById('themeVideoControlsFix')) {
+    const style = document.createElement('style');
+    style.id = 'themeVideoControlsFix';
+    style.textContent = `
+        video.themeVideo[controls]::-webkit-media-controls,
+        video.themeVideo[controls]::-webkit-media-controls-enclosure,
+        video.themeVideo[controls]::-webkit-media-controls-panel {
+            display: flex !important;
+        }
+    `;
+    document.head.appendChild(style);
+}
+
 let mainCheckInterval = null;
+
+const VIDEO_SELECTOR = '.videoPlayerContainer:not(.themeVideoPlayerContainer)';
 
 function showVideoPopup(container) {
   if (!container) return;
@@ -14,8 +29,24 @@ function showVideoPopup(container) {
 
   // Set up controls interval only for this popup
   container._controlsInterval = setInterval(function() {
-    container.querySelectorAll('video').forEach(function(v){ v.controls = true });
+    container.querySelectorAll('video').forEach(function(v){
+      v.controls = true;
+      v.classList.add('themeVideo');
+    });
   }, 300);
+
+  var styleEl = document.createElement('style');
+  styleEl.id = 'videoPopupControlsStyle';
+  styleEl.textContent =
+    '#videoOverlay video::-webkit-media-controls,' +
+    '#videoOverlay video::-webkit-media-controls-enclosure,' +
+    '#videoOverlay video::-webkit-media-controls-panel {' +
+    '  display: flex !important;' +
+    '  opacity: 1 !important;' +
+    '  visibility: visible !important;' +
+    '}' +
+    '#videoOverlay video { pointer-events: auto !important; }';
+  document.head.appendChild(styleEl);
 
   var overlay = document.createElement('div');
   overlay.id = 'videoOverlay';
@@ -77,6 +108,12 @@ function showVideoPopup(container) {
         clearInterval(container._controlsInterval);
         container._controlsInterval = null;
       }
+
+      container.querySelectorAll('video').forEach(function(v){
+        v.classList.remove('themeVideo');
+      });
+      var s = document.getElementById('videoPopupControlsStyle');
+      if (s) s.remove();
     }, 300);
     overlay.removeEventListener('click', overlayClick);
     document.removeEventListener('keydown', escHandler);
@@ -94,12 +131,12 @@ function showVideoPopup(container) {
   document.addEventListener('keydown', escHandler);
 
   checkInterval = setInterval(function() {
-    if (!document.querySelector('.videoPlayerContainer:not(.themeVideoPlayerContainer)')) closePopup();
+    if (!document.querySelector(VIDEO_SELECTOR)) closePopup();
   }, 300);
 }
 
 function checkAndAddButton() {
-  var videoContainer = document.querySelector('.videoPlayerContainer:not(.themeVideoPlayerContainer)');
+  var videoContainer = document.querySelector(VIDEO_SELECTOR);
   if (!videoContainer) return;
 
   var videoEl = videoContainer.querySelector('video');
@@ -122,7 +159,7 @@ function checkAndAddButton() {
     popupBtn.innerHTML = '<div class="detailButton-content"><span class="material-icons detailButton-icon open_in_full" aria-hidden="true"></span></div>';
     buttonContainer.appendChild(popupBtn);
     popupBtn.addEventListener('click', function() {
-      var c = document.querySelector('.videoPlayerContainer');
+      var c = document.querySelector(VIDEO_SELECTOR);
       if (!c) return;
       if (c.closest('#videoOverlay')) return;
       showVideoPopup(c);
