@@ -145,7 +145,7 @@ document.head.appendChild(s);
 
 ### AniList Rating Prompt
 
-Prompts you to rate anime after watching. Requires the [jellyfin-ani-sync](https://github.com/vosmiic/jellyfin-ani-sync) plugin with AniList configured.
+Prompts you to rate an anime after watching its final episode. Requires the [jellyfin-ani-sync](https://github.com/vosmiic/jellyfin-ani-sync) plugin with the AniList provider configured and enabled for your current user. Automatically detects your AniList scoring format.
 
 ![AniList rating from 1 to 10](https://i.imgur.com/vx48AMX.png)
 ![AniList rating from 1 to 100](https://i.imgur.com/GJIkRZQ.png)
