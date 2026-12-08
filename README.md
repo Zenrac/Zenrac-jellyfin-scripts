@@ -2,9 +2,13 @@
 
 A collection of useful JavaScript scripts and CSS snippets to enhance your [Jellyfin](https://github.com/jellyfin/jellyfin) web client and improve your overall experience.
 
+![GitHub stars](https://img.shields.io/github/stars/Zenrac/Zenrac-jellyfin-scripts?style=flat-square)
+![License](https://img.shields.io/github/license/Zenrac/Zenrac-jellyfin-scripts?style=flat-square)
+![Tested Jellyfin versions](https://img.shields.io/badge/tested%20on-Jellyfin%2010.11%20%7C%2012.X-00A4DC?style=flat-square)
+
 ## 🛠️ Prerequisites
 
-- Tested on Jellyfin Web Client **v10.11**. Compatibility with other versions is not guaranteed.
+- Tested on Jellyfin Web Client **v10.11** and **v12.X**.
 - **CSS snippets** can be added directly via `Dashboard > Branding` or through external plugins.
 - **JavaScript scripts** can be added using [Jellyfin-JavaScript-Injector](https://github.com/n00bcodr/Jellyfin-JavaScript-Injector).
 
@@ -111,7 +115,7 @@ document.head.appendChild(s);
 
 Adds an eye button to active playback cards on the Jellyfin dashboard. Administrators can open a synchronized spectator window for a user and follow movies or episodes currently playing on another session.
 
-![Dashboard Spectator Mode](https://i.imgur.com/HY8N49k.png)
+![Dashboard Spectator Mode](https://i.imgur.com/Aq4keDH.png)
 
 ```js
 const s = document.createElement("script");
@@ -132,7 +136,23 @@ Settings apply to the current page session and reset when the page is reloaded.
 
 ```js
 const s = document.createElement("script");
-s.src = "https://cdn.jsdelivr.net/gh/Zenrac/Zenrac-jellyfin-scripts@latest/js/subitlte-size-changer.js";
+s.src = "https://cdn.jsdelivr.net/gh/Zenrac/Zenrac-jellyfin-scripts@latest/js/subtitle-size-changer.js";
+s.async = true;
+document.head.appendChild(s);
+```
+
+---
+
+### AniList Rating Prompt
+
+Prompts you to rate anime after watching. Requires the [jellyfin-ani-sync](https://github.com/vosmiic/jellyfin-ani-sync) plugin with AniList configured.
+
+![AniList rating from 1 to 10](https://i.imgur.com/vx48AMX.png)
+![AniList rating from 1 to 100](https://i.imgur.com/GJIkRZQ.png)
+
+```js
+const s = document.createElement("script");
+s.src = "https://cdn.jsdelivr.net/gh/Zenrac/Zenrac-jellyfin-scripts@latest/js/update-anilist-score.js";
 s.async = true;
 document.head.appendChild(s);
 ```
@@ -291,8 +311,6 @@ s.async = true;
 document.head.appendChild(s);
 ```
 
----
-
 ## 🤖 AI Assistance
 
 - The banner image at the top was generated with AI.
@@ -301,7 +319,7 @@ document.head.appendChild(s);
 ## 🤝 Contribution Guidelines
 
 - Contributions are welcome! You can suggest new JS or CSS snippets, improvements to existing ones, or fixes.
-- Please make sure your code is compatible with Jellyfin Web Client **v10.11+**.
+- Please make sure your code is compatible with Jellyfin Web Client **v10.11** and **v12.X**.
 - Respect existing code style and naming conventions to keep the repository consistent.
 - For discussions, ideas, or questions, you can open an issue or join the [Jellyfin Community Discord](https://discord.gg/v7P9CAvCKZ).
 

@@ -1,3 +1,7 @@
+/*
+    Replaces the search suggestions section on the search page with cards instead of links.
+*/
+
 const script = document.currentScript;
 const ITEMS_COUNT = script?.dataset.itemsCount ? parseInt(script.dataset.itemsCount, 10) : 16;
 const HORIZONTAL_SCROLL = script?.dataset.horizontalScroll === "true";
