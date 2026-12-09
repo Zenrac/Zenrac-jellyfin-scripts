@@ -27,6 +27,9 @@ const DICE_SECTION = parseSectionSetting('data-dice-button-section', [
     'NextUp',
     'ContinueWatchingNextUp',
     'ContinueWatching',
+    'nextUp',
+    'continueWatchingAndNextUp',
+    'continueWatching',
     'new-episodes',
     'watchlist'
 ]);
@@ -35,8 +38,19 @@ const HIDE_SECTION = parseSectionSetting('data-hide-button-section', [
     'RecentlyAddedShows',
     'new-episodes'
 ]);
-const DEFAULT_COUNT_SECTION = ['NextUp', 'ContinueWatchingNextUp', 'ContinueWatching', 'watchlist'];
+const DEFAULT_COUNT_SECTION = [
+    'NextUp',
+    'ContinueWatchingNextUp',
+    'ContinueWatching',
+    'nextUp',
+    'continueWatchingAndNextUp',
+    'continueWatching',
+    'watchlist'
+];
 const COUNT_SECTION = parseSectionSetting('data-count-section', null);
+const SECTION_SELECTOR = 'div.verticalSection, [data-section-id], [data-custom-section-id]';
+let sectionObserver = null;
+let sectionObserverTarget = null;
 
 function ensureCountStyle() {
     if (document.getElementById('section-count-style')) return;
@@ -44,19 +58,34 @@ function ensureCountStyle() {
     style.id = 'section-count-style';
     style.textContent = `
         .sectionTitleContainer .section-count-badge {
-            padding: 3px 8px;
-            border-radius: 10px;
-            font-size: 12px;
-            font-weight: 600;
+            box-sizing: border-box;
+            min-width: 1.75em;
+            height: 1.5em;
+            padding: 0 0.45em;
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            border-radius: 999px;
+            font-size: 0.62em;
+            font-weight: 700;
             line-height: 1;
             background: rgba(255, 255, 255, 0.12);
             color: var(--main-text, #fff);
             display: inline-flex;
             align-items: center;
-            align-self: center;
+            justify-content: center;
             vertical-align: middle;
-            min-height: 24px;
-            margin-bottom: 0.35em;
+            font-variant-numeric: tabular-nums;
+            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+        }
+
+        .sectionTitleContainer .sectionTitle .section-count-badge {
+            margin-inline-start: 0.45em !important;
+        }
+
+        @keyframes home-section-button-dice {
+            0%, 100% { transform: rotate(0deg) scale(1); }
+            10%, 30%, 50% { transform: rotate(-10deg) scale(1.1); }
+            20%, 40% { transform: rotate(10deg) scale(1.1); }
+            60% { transform: rotate(360deg) scale(1); }
         }
     `;
     document.head.appendChild(style);
@@ -106,25 +135,43 @@ function ensureCountBadge(section, titleContainer) {
     if (!section._countBadge) {
         const badge = document.createElement('span');
         badge.className = 'section-count-badge';
-        titleContainer.appendChild(badge);
         section._countBadge = badge;
+    }
+
+    const title = titleContainer.querySelector('.sectionTitle.sectionTitle-cards')
+        || titleContainer.querySelector('.sectionTitle');
+    const mount = title || titleContainer;
+    if (section._countBadge.parentNode !== mount) {
+        mount.appendChild(section._countBadge);
     }
 
     updateSectionCount(section, { retryIfZero: true });
 }
 
-function createDiceButton(section) {
+function createDiceButton(section, inline = false) {
     const randomBtn = document.createElement('button');
-    randomBtn.className = 'headerButton headerButtonRight paper-icon-button-light randomItemButton';
-    randomBtn.is = 'paper-icon-button-light';
+    randomBtn.type = 'button';
+    randomBtn.className = inline
+        ? 'show-all-button paper-icon-button-light randomItemButton'
+        : 'headerButton headerButtonRight paper-icon-button-light randomItemButton';
+    if (!inline) {
+        randomBtn.is = 'paper-icon-button-light';
+    }
     randomBtn.title = 'Pick a random item (Ctrl + click plays immediately)';
-    randomBtn.innerHTML = '<i class="material-icons" style="transition: transform 1.5s;">casino</i>';
-    randomBtn.style.marginBottom = '0.35em';
-    randomBtn.style.marginRight = '5px';
+    randomBtn.setAttribute('aria-label', randomBtn.title);
+    randomBtn.innerHTML = '<span class="material-icons casino" aria-hidden="true"></span>';
+    if (!inline) {
+        randomBtn.style.marginBottom = '0.35em';
+        randomBtn.style.marginRight = '5px';
+    }
 
-    const icon = randomBtn.querySelector('i.material-icons');
-    randomBtn.addEventListener('mouseenter', () => icon.style.animation = 'dice 1.5s');
-    randomBtn.addEventListener('animationend', () => icon.style.animation = '');
+    const icon = randomBtn.querySelector('.material-icons');
+    randomBtn.addEventListener('mouseenter', () => {
+        icon.style.animation = 'home-section-button-dice 1.5s';
+    });
+    randomBtn.addEventListener('animationend', () => {
+        icon.style.animation = '';
+    });
 
     randomBtn.addEventListener('click', e => {
         const visibleCards = [...section.querySelectorAll('.card-withuserdata')]
@@ -145,30 +192,48 @@ function createDiceButton(section) {
     return randomBtn;
 }
 
-function createHideButton(section) {
+function createHideButton(section, inline = false) {
     const hideBtn = document.createElement('button');
-    hideBtn.className = 'hide-watched-button';
-    hideBtn.textContent = 'Hide Watched';
+    hideBtn.className = inline
+        ? 'show-all-button paper-icon-button-light hide-watched-button'
+        : 'hide-watched-button';
     hideBtn.title = 'Hide watched episodes';
+    let icon = null;
+    if (inline) {
+        icon = document.createElement('span');
+        icon.className = 'material-icons';
+        icon.textContent = 'visibility_off';
+        icon.setAttribute('aria-hidden', 'true');
+        hideBtn.appendChild(icon);
+    } else {
+        hideBtn.textContent = 'Hide Watched';
+    }
 
-    hideBtn.style.cssText = `
-        margin-left: 10px;
-        font-size: 12px;
-        padding: 4px 8px;
-        min-width: auto;
-        background: transparent;
-        border: 1px solid rgba(255, 255, 255, 0.3) !important;
-        border-radius: 4px;
-        cursor: pointer;
-        color: var(--main-text, #fff) !important;
-        margin-bottom: 0.35em;
-        align-self: center;
-    `;
+    if (!inline) {
+        hideBtn.style.cssText = `
+            margin-left: 10px;
+            font-size: 12px;
+            padding: 4px 8px;
+            min-width: auto;
+            background: transparent;
+            border: 1px solid rgba(255, 255, 255, 0.3) !important;
+            border-radius: 4px;
+            cursor: pointer;
+            color: var(--main-text, #fff) !important;
+            margin-bottom: 0.35em;
+            align-self: center;
+        `;
+    }
 
     let hidden = false;
     hideBtn.onclick = () => {
         hidden = !hidden;
-        hideBtn.textContent = hidden ? 'Show Watched' : 'Hide Watched';
+        hideBtn.title = hidden ? 'Show watched episodes' : 'Hide watched episodes';
+        if (icon) {
+            icon.textContent = hidden ? 'visibility' : 'visibility_off';
+        } else {
+            hideBtn.textContent = hidden ? 'Show Watched' : 'Hide Watched';
+        }
 
         section.querySelectorAll('.card-withuserdata').forEach(card => {
             const watched = card.querySelector('button[data-played="true"]');
@@ -187,20 +252,22 @@ function init() {
         clearInterval(interval);
         console.debug('HomeSectionButton: Initializing section buttons');
         addSectionButtons();
+        observeSectionChanges();
     }, 300);
 }
 
 
-function addSectionButtons() {
-    const verticalSections = document.querySelectorAll('div.verticalSection');
+function addSectionButtons(root = document) {
+    const sections = [];
+    if (root.matches?.(SECTION_SELECTOR)) sections.push(root);
+    root.querySelectorAll?.(SECTION_SELECTOR).forEach(section => sections.push(section));
 
-    verticalSections.forEach(section => {
-
+    sections.forEach(section => {
         const titleContainer = section.querySelector('.sectionTitleContainer');
         if (!titleContainer) return;
 
-        const sectionId = section.getAttribute('data-custom-section-id');
-        
+        const sectionId = section.getAttribute('data-section-id')
+            || section.getAttribute('data-custom-section-id');
         const hideAllowed =
             HIDE_SECTION.some(cls => section.classList.contains(cls)) ||
             HIDE_SECTION.includes(sectionId);
@@ -209,14 +276,29 @@ function addSectionButtons() {
             DICE_SECTION.some(cls => section.classList.contains(cls)) ||
             DICE_SECTION.includes(sectionId);
 
-        if (hideAllowed &&!titleContainer.querySelector('.hide-watched-button')) {
-            const hideBtn = createHideButton(section);
-            titleContainer.appendChild(hideBtn);
+        const inlineControls = titleContainer.querySelector('.section-controls-inline');
+        const controlMount = inlineControls || titleContainer;
+
+        if (hideAllowed) {
+            const existingHideButton = titleContainer.querySelector('.hide-watched-button');
+            if (existingHideButton) {
+                if (inlineControls && !inlineControls.contains(existingHideButton)) {
+                    inlineControls.appendChild(existingHideButton);
+                }
+            } else {
+                controlMount.appendChild(createHideButton(section, !!inlineControls));
+            }
         }
 
-        if (diceAllowed &&!section.querySelector('.randomItemButton')) {
-            const randomBtn = createDiceButton(section);
-            titleContainer.appendChild(randomBtn);
+        if (diceAllowed) {
+            const existingDiceButton = section.querySelector('.randomItemButton');
+            if (existingDiceButton) {
+                if (inlineControls && !inlineControls.contains(existingDiceButton)) {
+                    inlineControls.appendChild(existingDiceButton);
+                }
+            } else {
+                controlMount.appendChild(createDiceButton(section, !!inlineControls));
+            }
         }
 
         const countAllowed = COUNT_SECTION
@@ -227,6 +309,32 @@ function addSectionButtons() {
             ensureCountBadge(section, titleContainer);
         }
     });
+}
+
+function updateSectionButtonsForNode(node) {
+    if (!node || node.nodeType !== 1) return;
+
+    addSectionButtons(node);
+    const parentSection = node.closest?.(SECTION_SELECTOR);
+    if (parentSection) {
+        addSectionButtons(parentSection);
+    }
+}
+
+function observeSectionChanges() {
+    if (typeof MutationObserver === 'undefined') return;
+
+    const target = document.querySelector('#homeTab .sections');
+    if (!target || target === sectionObserverTarget) return;
+
+    sectionObserver?.disconnect();
+    sectionObserver = new MutationObserver(mutations => {
+        mutations.forEach(mutation => {
+            mutation.addedNodes.forEach(updateSectionButtonsForNode);
+        });
+    });
+    sectionObserver.observe(target, { childList: true, subtree: true });
+    sectionObserverTarget = target;
 }
 
 const handleNavigation = () => {

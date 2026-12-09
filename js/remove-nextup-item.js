@@ -3,6 +3,14 @@
 */
 
 let tickInterval = null;
+const WATCHING_SECTIONS = [
+    '.ContinueWatching',
+    '.ContinueWatchingNextUp',
+    '.NextUp',
+    '[data-section-id="continueWatching"]',
+    '[data-section-id="nextUp"]',
+    '[data-section-id="continueWatchingAndNextUp"]'
+].join(', ');
 
 function getUserId() {
     if (!window.ApiClient) return null;
@@ -26,7 +34,7 @@ function tick() {
     const serverAddress = getServerAddress();
     if (!userId || !headers || !serverAddress) return;
 
-    document.querySelectorAll(".ContinueWatching .card, .ContinueWatchingNextUp .card, .NextUp .card").forEach(card => {
+    document.querySelectorAll(`${WATCHING_SECTIONS} .card`).forEach(card => {
         if (card.querySelector(".remove-continue-button")) return;
 
         const seriesId = card.querySelector(".cardText-first a[data-id]")?.dataset.id;
