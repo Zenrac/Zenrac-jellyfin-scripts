@@ -145,11 +145,12 @@ function initVideoThemes() {
     }
 
     function parseThemeInfo(name) {
-        const m = name.toUpperCase().match(/(OP|ED)\s*([0-9]+)/);
-        if (!m) return { type: 'Theme Video', order: 999 };
+        const m = name.match(/\b(OPENING|OP|ENDING|ED)\s*([0-9]+)(?:[\s._-]*[\[(]?\s*v(?:ersion)?\s*([0-9]+)\s*[\])]?)?/i);
+        if (!m) return { type: 'Theme Video', order: 999, version: null };
         return {
-            type: m[1] === 'OP' ? 'Opening' : 'Ending',
-            order: parseInt(m[2], 10)
+            type: m[1].toUpperCase() === 'OP' || m[1].toUpperCase() === 'OPENING' ? 'Opening' : 'Ending',
+            order: parseInt(m[2], 10),
+            version: m[3] ? parseInt(m[3], 10) : null
         };
     }
 
@@ -178,13 +179,13 @@ function initVideoThemes() {
                     .filter(v => v.MediaType !== 'Audio')
                     .map(v => {
                         const info = parseThemeInfo(v.Name);
-                        return { ...v, _type: info.type, _order: info.order };
+                        return { ...v, _type: info.type, _order: info.order, _version: info.version };
                     })
                     .sort((a, b) => {
                         if (a._type !== b._type) {
                             return a._type === 'Opening' ? -1 : 1;
                         }
-                        return a._order - b._order;
+                        return a._order - b._order || (a._version ?? 0) - (b._version ?? 0);
                     });
 
                 videos.forEach(item => {
@@ -215,7 +216,7 @@ function initVideoThemes() {
                                 </bdi>
                             </div>
                             <div class="cardText cardTextCentered cardText-secondary">
-                                <bdi>${item._type} ${item._order !== 999 ? item._order : ''}</bdi>
+                                <bdi>${item._type} ${item._order !== 999 ? item._order : ''}${item._version ? ` v${item._version}` : ''}</bdi>
                             </div>
                         </div>
                     `;
