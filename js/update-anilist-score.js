@@ -1,6 +1,8 @@
 /*
-    Detects when a user finishes watching an anime episode or movie and prompts them to rate it on AniList.
-    Requires the AniSync plugin to be installed and configured with an AniList account.
+    Detects when a user finishes watching an anime episode or movie and prompts them to rate it
+    on AniList and/or MyAnimeList, depending on which accounts are configured.
+    Requires the AniSync plugin to be installed and configured.
+    MyAnimeList also requires a same-origin reverse proxy on /mal-api/ (MAL sends no CORS headers).
 */
 
 (function () {
@@ -28,13 +30,14 @@
     }
   };
 
-  async function getToken(name) {
+  async function getTokens() {
     const cfg = await ApiClient.fetch({
       url: ApiClient.getUrl('AniSync/user/configuration', { user: uid() }),
       type: 'GET',
       dataType: 'json'
     });
-    return (cfg.UserApiAuth || []).find(p => p.Name === name)?.AccessToken;
+    const find = name => (cfg.UserApiAuth || []).find(p => p.Name === name)?.AccessToken;
+    return { anilist: find('AniList'), mal: find('Mal') };
   }
 
   async function gql(query, variables, token) {
@@ -54,6 +57,18 @@
     return j.data;
   }
 
+  async function malFetch(path, token, options = {}) {
+    const r = await fetch(ApiClient.serverAddress() + '/mal-api' + path, {
+      ...options,
+      headers: {
+        Authorization: 'Bearer ' + token,
+        'X-Jellyfin-Token': ApiClient.accessToken()
+      }
+    });
+    if (!r.ok) throw new Error('MAL error (HTTP ' + r.status + ')');
+    return r.json();
+  }
+
   async function pushAniList(mediaId, value, token) {
     await gql(
       'mutation($m:Int,$s:Float){SaveMediaListEntry(mediaId:$m,score:$s){id}}',
@@ -62,27 +77,78 @@
     );
   }
 
+  function toMalScore(value, format) {
+    if (format === 'POINT_3') return { 1: 4, 2: 6, 3: 9 }[value];
+    const factor = { POINT_100: 0.1, POINT_5: 2 }[format] || 1;
+    return Math.min(10, Math.max(1, Math.round(value * factor)));
+  }
+
+  async function pushMal(malId, score) {
+    const { mal } = await getTokens();
+    if (!mal) throw new Error('no MAL token');
+    await malFetch(`/anime/${malId}/my_list_status`, mal, {
+      method: 'PATCH',
+      body: new URLSearchParams({ score })
+    });
+  }
+
   async function getContext() {
-    const token = await getToken('AniList');
-    if (!token) return null;
-    const v = await gql('query{Viewer{id mediaListOptions{scoreFormat}}}', {}, token);
-    return {
-      token,
-      userId: v.Viewer.id,
-      format: v.Viewer.mediaListOptions.scoreFormat
+    const tokens = await getTokens();
+    if (tokens.anilist) {
+      try {
+        const v = await gql('query{Viewer{id mediaListOptions{scoreFormat}}}', {}, tokens.anilist);
+        return {
+          anilist: tokens.anilist,
+          mal: tokens.mal,
+          userId: v.Viewer.id,
+          format: v.Viewer.mediaListOptions.scoreFormat
+        };
+      } catch (e) {
+        if (!tokens.mal) throw e;
+        console.warn('[anisync-rate] AniList unavailable, using MAL only', e);
+      }
+    }
+    return tokens.mal ? { mal: tokens.mal, format: 'POINT_10' } : null;
+  }
+
+  async function findUnratedAniList(ctx) {
+    const d = await gql(
+      `query($u:Int){Page(perPage:3){mediaList(userId:$u,type:ANIME,sort:UPDATED_TIME_DESC){
+         mediaId status score media{idMal title{romaji english} coverImage{extraLarge large} bannerImage averageScore}}}}`,
+      { u: ctx.userId },
+      ctx.anilist
+    );
+    const e = d.Page.mediaList.find(
+      x => x.status === 'COMPLETED' && !x.score && !skipped.has('al-' + x.mediaId)
+    );
+    return e && {
+      key: 'al-' + e.mediaId,
+      anilistId: e.mediaId,
+      malId: e.media.idMal,
+      url: 'https://anilist.co/anime/' + e.mediaId,
+      name: e.media.title.english || e.media.title.romaji,
+      cover: e.media.coverImage?.extraLarge || e.media.coverImage?.large,
+      banner: e.media.bannerImage,
+      average: e.media.averageScore
     };
   }
 
-  async function findUnrated(ctx) {
-    const d = await gql(
-      `query($u:Int){Page(perPage:3){mediaList(userId:$u,type:ANIME,sort:UPDATED_TIME_DESC){
-         mediaId status score media{title{romaji english} coverImage{extraLarge large} bannerImage averageScore}}}}`,
-      { u: ctx.userId },
-      ctx.token
+  async function findUnratedMal(ctx) {
+    const d = await malFetch(
+      '/users/@me/animelist?sort=list_updated_at&limit=3&nsfw=true&fields=list_status,alternative_titles,mean',
+      ctx.mal
     );
-    return d.Page.mediaList.find(
-      e => e.status === 'COMPLETED' && !e.score && !skipped.has(e.mediaId)
+    const e = d.data.find(
+      x => x.list_status.status === 'completed' && !x.list_status.score && !skipped.has('mal-' + x.node.id)
     );
+    return e && {
+      key: 'mal-' + e.node.id,
+      malId: e.node.id,
+      url: 'https://myanimelist.net/anime/' + e.node.id,
+      name: e.node.alternative_titles?.en || e.node.title,
+      cover: e.node.main_picture?.large || e.node.main_picture?.medium,
+      average: e.node.mean ? e.node.mean * 10 : null
+    };
   }
 
   async function findFriendsScore(ctx, mediaId) {
@@ -90,7 +156,7 @@
       const d = await gql(
         'query($m:Int){Page(perPage:50){mediaList(mediaId:$m,isFollowing:true,type:ANIME,sort:SCORE_DESC){score(format:POINT_100) user{name avatar{medium}}}}}',
         { m: mediaId },
-        ctx.token
+        ctx.anilist
       );
       const list = d.Page.mediaList
         .filter(e => e.score > 0)
@@ -175,11 +241,40 @@
     setTimeout(() => t.remove(), isError ? 6000 : 3500);
   }
 
+  async function saveScore(item, ctx, value, shown) {
+    const jobs = [];
+    if (ctx.anilist && item.anilistId) {
+      jobs.push(['AniList', pushAniList(item.anilistId, value, ctx.anilist)]);
+    }
+    if (ctx.mal && item.malId) {
+      jobs.push(['MAL', pushMal(item.malId, toMalScore(value, ctx.format))]);
+    }
+
+    const results = await Promise.allSettled(jobs.map(j => j[1]));
+    const ok = [];
+    const failed = [];
+    results.forEach((res, i) => {
+      const site = jobs[i][0];
+      if (res.status === 'fulfilled') {
+        ok.push(site);
+      } else {
+        console.error('[anisync-rate]', site, res.reason);
+        failed.push(`${site} (${res.reason.message})`);
+      }
+    });
+
+    let msg = ok.length ? `${item.name}: rated ${shown} on ${ok.join(' and ')}` : '';
+    if (failed.length) msg += `${msg ? '. ' : ''}Could not save on ${failed.join(', ')}`;
+    if (ok.length) document.dispatchEvent(new CustomEvent('anisync-rated'));
+    showToast(msg, failed.length > 0);
+  }
+
   function showRatingDialog(item, ctx) {
     injectStyle();
     const cfg = FORMATS[ctx.format] || FORMATS.POINT_10;
 
-    const url = item.mediaId ? `https://anilist.co/anime/${item.mediaId}` : '';
+    const url = item.url;
+    const openTitle = item.anilistId ? 'Open on AniList' : 'Open on MyAnimeList';
     const overlay = el('div', 'anisr-overlay');
     overlay.setAttribute('role', 'dialog');
     overlay.setAttribute('aria-modal', 'true');
@@ -195,26 +290,21 @@
       img.src = item.cover;
       img.alt = '';
       img.onerror = () => img.remove();
-      if (url) {
-        img.style.cursor = 'pointer';
-        img.title = 'Open on AniList';
-        img.onclick = () => window.open(url, '_blank', 'noopener');
-      }
+      img.style.cursor = 'pointer';
+      img.title = openTitle;
+      img.onclick = () => window.open(url, '_blank', 'noopener');
       card.appendChild(img);
     }
 
     const title = el('h2', 'anisr-title');
     title.id = 'anisr-title';
-    if (url) {
-      const link = el('a', 'anisr-link', item.name);
-      link.href = url;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      link.title = 'Open on AniList';
-      title.appendChild(link);
-    } else {
-      title.textContent = item.name;
-    }
+    const link = el('a', 'anisr-link', item.name);
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.title = openTitle;
+    title.appendChild(link);
+
     const body = el('div', 'anisr-body');
     body.append(
       el('p', 'anisr-kicker', 'Finished'),
@@ -256,18 +346,12 @@
       overlay.remove();
     };
     const later = () => {
-      skipped.add(item.mediaId);
+      skipped.add(item.key);
       close();
     };
-    const submit = async (value, shown) => {
+    const submit = (value, shown) => {
       close();
-      try {
-        await pushAniList(item.mediaId, value, ctx.token);
-        showToast(`${item.name}: rated ${shown} on AniList`);
-      } catch (e) {
-        console.error(e);
-        showToast('Could not save the score on AniList: ' + e.message, true);
-      }
+      saveScore(item, ctx, value, shown);
     };
     const onKey = e => {
       if (e.key === 'Escape') {
@@ -295,7 +379,7 @@
       const inp = el('input', 'anisr-num');
       Object.assign(inp, { type: 'number', min, max, step, inputMode: 'decimal' });
       inp.placeholder = `${min}–${max}`;
-      const ok = el('button', 'anisr-ok', 'Update AniList');
+      const ok = el('button', 'anisr-ok', 'Save score');
       ok.type = 'button';
       const validate = () => {
         const v = parseFloat(String(inp.value).replace(',', '.'));
@@ -341,22 +425,13 @@
 
       const ctx = await getContext();
       if (!ctx) return;
+      const findUnrated = ctx.anilist ? findUnratedAniList : findUnratedMal;
 
       for (let i = 0; i < ATTEMPTS; i++) {
-        const entry = await findUnrated(ctx);
-        if (entry) {
-          const friends = await findFriendsScore(ctx, entry.mediaId);
-          showRatingDialog(
-            {
-              mediaId: entry.mediaId,
-              name: entry.media.title.english || entry.media.title.romaji,
-              cover: entry.media.coverImage?.extraLarge || entry.media.coverImage?.large,
-              banner: entry.media.bannerImage,
-              average: entry.media.averageScore,
-              friends
-            },
-            ctx
-          );
+        const item = await findUnrated(ctx);
+        if (item) {
+          if (item.anilistId) item.friends = await findFriendsScore(ctx, item.anilistId);
+          showRatingDialog(item, ctx);
           return;
         }
         if (i < ATTEMPTS - 1) await new Promise(r => setTimeout(r, DELAY_MS));
