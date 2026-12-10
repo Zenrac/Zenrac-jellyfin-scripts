@@ -9,7 +9,6 @@
   const ANILIST = 'https://graphql.anilist.co';
   const SKIP_KEY = 'anisync-rate-skipped-';
   const DELAY_MS = 3000;
-  const ATTEMPTS = 6;
   const MAX_FRIENDS = 3;
   const uid = () => ApiClient.getCurrentUserId();
 
@@ -427,14 +426,11 @@
       if (!ctx) return;
       const findUnrated = ctx.anilist ? findUnratedAniList : findUnratedMal;
 
-      for (let i = 0; i < ATTEMPTS; i++) {
-        const item = await findUnrated(ctx);
-        if (item) {
-          if (item.anilistId) item.friends = await findFriendsScore(ctx, item.anilistId);
-          showRatingDialog(item, ctx);
-          return;
-        }
-        if (i < ATTEMPTS - 1) await new Promise(r => setTimeout(r, DELAY_MS));
+      await new Promise(r => setTimeout(r, DELAY_MS));
+      const item = await findUnrated(ctx);
+      if (item) {
+        if (item.anilistId) item.friends = await findFriendsScore(ctx, item.anilistId);
+        showRatingDialog(item, ctx);
       }
     } catch (err) {
       console.error('[anisync-rate]', err);
