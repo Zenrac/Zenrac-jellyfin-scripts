@@ -72,6 +72,10 @@ function getActionHref(target) {
     const directLink = target.closest('a[data-action="link"][href]');
     if (directLink) return directLink.getAttribute("href");
 
+    const playButton = target.closest('[data-action="resume"]');
+    const cardLink = playButton?.closest(".card")?.querySelector('a[data-action="link"][href]');
+    if (cardLink) return cardLink.getAttribute("href");
+
     const action = target.closest(".itemAction");
     if (!action) return null;
 
@@ -103,6 +107,13 @@ function handleNewTab(e) {
 
     const url = getHeaderButtonUrl(e.target) || getJellyfinLinkUrl(getActionHref(e.target));
     if (!url) return;
+
+    const directLink = e.target.closest('a[data-action="link"][href]');
+    if (directLink && getJellyfinLinkUrl(directLink.getAttribute("href"))) {
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        return;
+    }
 
     const now = Date.now();
     if (url === lastOpenedLink && now - lastOpenedAt < 500) {
