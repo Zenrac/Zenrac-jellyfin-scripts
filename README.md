@@ -202,6 +202,8 @@ You can configure:
 - `hideButtonSection` - Comma-separated list of section identifiers or class names where the Hide Watched button should be added.
 - `countSection` - Comma-separated list of section identifiers or class names where the item count badge should be added (defaults to `NextUp`, `ContinueWatchingNextUp`, `ContinueWatching`, `nextUp`, `continueWatchingAndNextUp`, `continueWatching`, `watchlist`).
 
+For KefinTweaks sections, the badge shows `N+` when the visible item count reaches that section's configured limit.
+
 To explicitly disable one of these features, set it to an empty string (`""`).
 
 ```js

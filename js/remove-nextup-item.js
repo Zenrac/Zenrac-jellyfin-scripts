@@ -1,116 +1,140 @@
 /*
     Adds a "remove from Next Up" button to items in the Continue Watching / Next Up sections.
 */
+(() => {
+    const WATCHING_SECTIONS = [
+        '.ContinueWatching',
+        '.ContinueWatchingNextUp',
+        '.NextUp',
+        '[data-section-id="continueWatching"]',
+        '[data-section-id="nextUp"]',
+        '[data-section-id="continueWatchingAndNextUp"]'
+    ];
 
-let tickInterval = null;
-const WATCHING_SECTIONS = [
-    '.ContinueWatching',
-    '.ContinueWatchingNextUp',
-    '.NextUp',
-    '[data-section-id="continueWatching"]',
-    '[data-section-id="nextUp"]',
-    '[data-section-id="continueWatchingAndNextUp"]'
-].join(', ');
-
-function getUserId() {
-    if (!window.ApiClient) return null;
-    return window.ApiClient?._currentUser?.Id;
-}
-
-function getAuthHeaders() {
-    if (!window.ApiClient) return null;
-    const token = ApiClient.accessToken?.();
-    return token ? { Authorization: `MediaBrowser Token="${token}"` } : {};
-}
-
-function getServerAddress() {
-    if (!window.ApiClient) return null;
-    return ApiClient._serverAddress;
-}
-
-function tick() {
-    const userId = getUserId();
-    const headers = getAuthHeaders();
-    const serverAddress = getServerAddress();
-    if (!userId || !headers || !serverAddress) return;
-
-    document.querySelectorAll(`${WATCHING_SECTIONS} .card`).forEach(card => {
-        if (card.querySelector(".remove-continue-button")) return;
-
-        const seriesId = card.querySelector(".cardText-first a[data-id]")?.dataset.id;
-        if (!seriesId) return;
-
-        const overlay = card.querySelector(".cardOverlayContainer");
-        const playBtn = overlay?.querySelector(".cardOverlayFab-primary");
-        if (!overlay || !playBtn) return;
-
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.title = "Remove from Next Up";
-        btn.className = "remove-continue-button cardOverlayButton cardOverlayButton-hover itemAction paper-icon-button-light";
-        btn.innerHTML = '<span class="material-icons">close</span>';
-
-        btn.onclick = async e => {
-            e.preventDefault();
-            e.stopPropagation();
-
-            card.style.opacity = "0.5";
-            card.style.pointerEvents = "none";
-
-            const base = `${serverAddress}/Users/${userId}/PlayedItems/${seriesId}`;
-            const d = new Date();
-            d.setFullYear(d.getFullYear() - 2);
-            const datePlayed = d.toISOString();
-
-            try {
-                await fetch(`${base}?DatePlayed=${encodeURIComponent(datePlayed)}`, { method: "POST", headers });
-                await fetch(base, { method: "DELETE", headers });
-                card.remove();
-            } catch {
-                card.style.opacity = "";
-                card.style.pointerEvents = "";
-            }
-        };
-
-        playBtn.insertAdjacentElement("afterend", btn);
-    });
-}
-
-function startTickPolling() {
-    if (tickInterval) return;
-    tickInterval = setInterval(tick, 300);
-}
-
-function stopTickPolling() {
-    if (tickInterval) {
-        clearInterval(tickInterval);
-        tickInterval = null;
+    function getJERemove() {
+        const JE = window.JellyfinEnhanced;
+        if (!JE?.currentSettings?.removeContinueWatchingEnabled) return null;
+        return JE.internals?.features?.removeFromHomeSurface || null;
     }
-}
 
-// Start polling on load
-startTickPolling();
+    async function removeWithJE(card, surface) {
+        const JE = window.JellyfinEnhanced;
+        const itemId = card.dataset.id;
+        const hidden = JE.hiddenContent;
+        if (!hidden?.getSettings()?.enabled) {
+            return getJERemove()?.(itemId, surface, card);
+        }
 
-// Watch for section changes - stop polling when navigating away
-const handleNavigation = () => {
-    stopTickPolling();
-    setTimeout(startTickPolling, 800);
-};
+        const item = await ApiClient.getItem(ApiClient.getCurrentUserId(), itemId).catch(() => null);
+        const seriesName = item?.SeriesName || card.querySelector('.cardText-first')?.textContent?.trim() || '';
+        const episodeCode = Number.isInteger(item?.ParentIndexNumber) && Number.isInteger(item?.IndexNumber)
+            ? `S${String(item.ParentIndexNumber).padStart(2, '0')}E${String(item.IndexNumber).padStart(2, '0')}`
+            : '';
+        const ok = hidden.hideItem({
+            itemId,
+            name: [seriesName, episodeCode].filter(Boolean).join(' - '),
+            type: item?.Type,
+            seriesId: item?.SeriesId,
+            seriesName: item?.SeriesName,
+            seasonNumber: item?.ParentIndexNumber,
+            episodeNumber: item?.IndexNumber,
+            hideScope: surface
+        });
+        if (ok) card.classList.add('je-hidden');
+        return ok;
+    }
 
-const originalPushState = history.pushState;
-history.pushState = function (...args) {
-    const result = originalPushState.apply(this, args);
-    handleNavigation();
-    return result;
-};
+    async function removeLegacy(seriesId, card) {
+        const token = window.ApiClient?.accessToken?.();
+        const userId = window.ApiClient?._currentUser?.Id;
+        if (!token || !userId) return false;
 
-const originalReplaceState = history.replaceState;
-history.replaceState = function (...args) {
-    const result = originalReplaceState.apply(this, args);
-    handleNavigation();
-    return result;
-};
+        const headers = { Authorization: `MediaBrowser Token="${token}"` };
+        const base = `${ApiClient._serverAddress}/Users/${userId}/PlayedItems/${seriesId}`;
+        const date = new Date();
+        date.setFullYear(date.getFullYear() - 2);
 
-window.addEventListener('hashchange', handleNavigation);
-window.addEventListener('popstate', handleNavigation);
-window.addEventListener('pageshow', handleNavigation);
+        try {
+            const played = await fetch(`${base}?DatePlayed=${encodeURIComponent(date.toISOString())}`, { method: 'POST', headers });
+            if (!played.ok) return false;
+            const unplayed = await fetch(base, { method: 'DELETE', headers });
+            if (!unplayed.ok) return false;
+            card.remove();
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    document.addEventListener('click', async e => {
+        const eye = e.target.closest?.('.je-hide-btn:not(.je-already-hidden)');
+        const card = eye?.closest('.card[data-id]');
+        if (!card?.closest(WATCHING_SECTIONS.join(', '))) return;
+
+        const remove = getJERemove();
+        const surface = remove && window.JellyfinEnhanced.detectCardSurface(card);
+        if (!surface) return;
+
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        eye.disabled = true;
+        card.style.opacity = '0.5';
+
+        if (await removeWithJE(card, surface)) {
+            window.JellyfinEnhanced.hideEmptyHomeSections?.();
+        }
+        card.style.opacity = '';
+        eye.disabled = false;
+    }, true);
+
+    function tick() {
+        const selector = WATCHING_SECTIONS.map(s => `${s} .card[data-id]`).join(', ');
+        const useJE = !!getJERemove();
+        const mode = useJE ? 'je' : 'legacy';
+
+        document.querySelectorAll(selector).forEach(card => {
+            const existing = card.querySelector('.remove-continue-button');
+            if (useJE && card.querySelector('.je-hide-btn:not(.je-already-hidden)')) {
+                existing?.remove();
+                return;
+            }
+            if (existing?.dataset.mode === mode) return;
+            existing?.remove();
+
+            const JE = window.JellyfinEnhanced;
+            const surface = useJE ? JE.detectCardSurface(card) : null;
+            const seriesId = card.querySelector('.cardText-first a[data-id]')?.dataset.id;
+            const playBtn = card.querySelector('.cardOverlayContainer .cardOverlayFab-primary');
+            if (!playBtn || (useJE ? !surface : !seriesId)) return;
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.dataset.mode = mode;
+            btn.title = useJE
+                ? JE.t(surface === 'nextup' ? 'remove_from_next_up' : 'remove_from_continue_watching')
+                : 'Remove from Next Up';
+            btn.className = 'remove-continue-button cardOverlayButton cardOverlayButton-hover paper-icon-button-light';
+            btn.innerHTML = '<span class="material-icons" aria-hidden="true">close</span>';
+
+            btn.onclick = async e => {
+                e.preventDefault();
+                e.stopPropagation();
+                btn.disabled = true;
+                card.style.opacity = '0.5';
+
+                const ok = useJE
+                    ? await removeWithJE(card, JE.detectCardSurface(card) || surface)
+                    : await removeLegacy(seriesId, card);
+
+                if (ok && useJE) JE.hideEmptyHomeSections?.();
+                card.style.opacity = '';
+                btn.disabled = false;
+            };
+
+            playBtn.insertAdjacentElement('afterend', btn);
+        });
+    }
+
+    // Start polling on load
+    setInterval(tick, 300);
+})();

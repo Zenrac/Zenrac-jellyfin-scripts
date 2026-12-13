@@ -96,6 +96,59 @@ function getSectionItemCount(section) {
     return Array.from(cards).filter(card => card.offsetParent !== null).length;
 }
 
+function getSectionItemLimit(sectionConfig) {
+    const itemLimit = Number(sectionConfig?.itemLimit);
+    if (Number.isFinite(itemLimit) && itemLimit > 0) return itemLimit;
+
+    const queryLimits = (sectionConfig?.queries || [])
+        .map(query => Number(query?.queryOptions?.Limit))
+        .filter(limit => Number.isFinite(limit) && limit > 0);
+    const totalQueryLimit = queryLimits.reduce((total, limit) => total + limit, 0);
+    return totalQueryLimit > 0 ? totalQueryLimit : null;
+}
+
+function findKefinSectionConfig(groups, sectionId) {
+    const pending = Array.isArray(groups) ? [...groups] : [];
+    while (pending.length) {
+        const config = pending.pop();
+        if (config?.id === sectionId) return config;
+        if (Array.isArray(config?.sections)) pending.push(...config.sections);
+    }
+    return null;
+}
+
+function getKefinSectionLimit(section) {
+    const sectionId = section.getAttribute('data-custom-section-id')
+        || section.getAttribute('data-section-id');
+    if (!sectionId) return null;
+
+    const kefinConfig = window.KefinTweaksConfig;
+    if (!kefinConfig) return null;
+
+    const legacyHome = kefinConfig.homeScreen;
+    const legacySection = legacyHome?.[sectionId]
+        || legacyHome?.customSections?.find(config => config.id === sectionId);
+    const legacyLimit = getSectionItemLimit(legacySection);
+    if (legacyLimit) return legacyLimit;
+
+    const homeConfig = kefinConfig.homeScreenConfig;
+    const sectionGroups = [
+        ...(Array.isArray(homeConfig?.HOME_SECTION_GROUPS) ? homeConfig.HOME_SECTION_GROUPS : []),
+        ...(Array.isArray(homeConfig?.SEASONAL_SECTION_GROUPS) ? homeConfig.SEASONAL_SECTION_GROUPS : []),
+        ...(Array.isArray(homeConfig?.CUSTOM_SECTION_GROUPS) ? homeConfig.CUSTOM_SECTION_GROUPS : [])
+    ];
+    const configuredLimit = getSectionItemLimit(findKefinSectionConfig(sectionGroups, sectionId));
+    if (configuredLimit !== null) return configuredLimit;
+
+    const defaultConfig = window.KefinHomeConfig2;
+    const defaultGroups = [
+        ...(Array.isArray(defaultConfig?.HOME_SECTION_GROUPS) ? defaultConfig.HOME_SECTION_GROUPS : []),
+        ...(Array.isArray(defaultConfig?.SEASONAL_SECTION_GROUPS) ? defaultConfig.SEASONAL_SECTION_GROUPS : []),
+        ...(Array.isArray(defaultConfig?.CUSTOM_SECTION_GROUPS) ? defaultConfig.CUSTOM_SECTION_GROUPS : [])
+    ];
+    return getSectionItemLimit(findKefinSectionConfig(defaultGroups, sectionId));
+}
+
 function clearCountRetry(section) {
     if (section._countRetryTimer) {
         clearTimeout(section._countRetryTimer);
@@ -109,8 +162,10 @@ function updateSectionCount(section, options = {}) {
 
     const { retryIfZero = false } = options;
     const count = getSectionItemCount(section);
-    badge.textContent = `${count}`;
-    badge.title = `${count} items`;
+    const limit = getKefinSectionLimit(section);
+    const isAtLimit = limit !== null && count >= limit;
+    badge.textContent = isAtLimit ? `${count}+` : `${count}`;
+    badge.title = isAtLimit ? `At least ${count} items (KefinTweaks limit: ${limit})` : `${count} items`;
 
     if (!retryIfZero) return;
 
