@@ -4,6 +4,9 @@
 
 let lastActionSheetUrl = null;
 let lastActionSheetTargetAt = 0;
+let scanScheduled = false;
+
+const TARGET_MAX_AGE_MS = 10000;
 
 function buildJellyfinWebUrl(hash) {
     if (!hash || !hash.startsWith("#/")) return null;
@@ -117,11 +120,15 @@ function createOpenInNewTabButton(url, sheet) {
     return button;
 }
 
+function hasRecentTarget() {
+    return !!lastActionSheetUrl && Date.now() - lastActionSheetTargetAt <= TARGET_MAX_AGE_MS;
+}
+
 function addOpenInNewTabAction(sheet) {
     if (!sheet || sheet.dataset.openNewTabReady === "1") return;
 
     const url = lastActionSheetUrl;
-    if (!url || Date.now() - lastActionSheetTargetAt > 10000) return;
+    if (!url || Date.now() - lastActionSheetTargetAt > TARGET_MAX_AGE_MS) return;
 
     const scroller = sheet.querySelector(".actionSheetScroller");
     if (!scroller || scroller.querySelector('[data-id="opennewtab"]')) return;
@@ -145,7 +152,22 @@ function addOpenInNewTabAction(sheet) {
 }
 
 function scanActionSheets() {
+    // Cheap guard first: without a recent right click / menu click there is nothing to add.
+    if (!hasRecentTarget()) return;
+
     document.querySelectorAll(".actionSheet.opened, .actionsheet.opened, .actionSheet").forEach(addOpenInNewTabAction);
+}
+
+// At most one scan per frame, even if many mutations happen.
+function scheduleScan() {
+    if (scanScheduled) return;
+    if (!hasRecentTarget()) return;
+
+    scanScheduled = true;
+    requestAnimationFrame(() => {
+        scanScheduled = false;
+        scanActionSheets();
+    });
 }
 
 document.addEventListener("contextmenu", e => rememberActionSheetTarget(e.target), true);
@@ -159,7 +181,7 @@ document.addEventListener("click", e => {
     if (e.target.closest('[data-action="menu"]')) rememberActionSheetTarget(e.target);
 }, true);
 
-new MutationObserver(scanActionSheets).observe(document.body, {
+new MutationObserver(scheduleScan).observe(document.body, {
     childList: true,
     subtree: true
 });

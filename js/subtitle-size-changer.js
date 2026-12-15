@@ -1,5 +1,6 @@
 /*
     Adds subtitle size and vertical position controls to the Jellyfin video player.
+
 */
 
 (function () {
@@ -89,9 +90,8 @@
         cue.size = size;
     }
 
-    function applySubtitles(forceRefresh = false) {
+    function applySubtitles(forceRefresh = false, video = document.querySelector('video')) {
         try {
-            const video = document.querySelector('video');
             if (!video) return;
 
             for (const track of video.textTracks) {
@@ -114,6 +114,14 @@
             if (controls.querySelector('.jf-subtitle-controls')) continue;
 
             addControls(controls);
+        }
+    }
+
+    function initializeControls() {
+        try {
+            createControls();
+        } catch (error) {
+            console.error('[Jellyfin Subtitle Controls]', error);
         }
     }
 
@@ -290,28 +298,63 @@
         }
     }
 
-    function initSubtitleControls() {
-        try {
-            createControls();
-        } catch (error) {
-            console.error('[Jellyfin Subtitle Controls]', error);
+
+    let timer = null;
+    let syncScheduled = false;
+
+    function tick() {
+        const video = document.querySelector('video');
+
+        if (!video) {
+            stopTimer();
+            return;
         }
-        applySubtitles();
+
+        if (document.hidden) return;
+
+        applySubtitles(false, video);
     }
 
-    new MutationObserver(() => {
-        try {
-            createControls();
-        } catch (error) {
-            console.error('[Jellyfin Subtitle Controls]', error);
+    function startTimer() {
+        if (timer === null) timer = setInterval(tick, 500);
+    }
+
+    function stopTimer() {
+        if (timer !== null) {
+            clearInterval(timer);
+            timer = null;
         }
-    }).observe(document.body, {
+    }
+
+    function sync() {
+        syncScheduled = false;
+
+        if (!document.querySelector('video')) {
+            stopTimer();
+            return;
+        }
+
+        initializeControls();
+        startTimer();
+    }
+
+    function scheduleSync() {
+        if (syncScheduled) return;
+        syncScheduled = true;
+        requestAnimationFrame(sync);
+    }
+
+    new MutationObserver(scheduleSync).observe(document.body, {
         childList: true,
         subtree: true
+    });
+
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) scheduleSync();
     });
 
     document.head.appendChild(subtitleStyle);
     updateSubtitleStyle();
 
-    setInterval(initSubtitleControls, 500);
+    sync();
 })();

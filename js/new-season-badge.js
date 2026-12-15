@@ -1,8 +1,20 @@
 /*
     Add a "New" badge to items from new seasons (episode 1).
-    - Parses episode numbers from DOM text to avoid ID caching issues
-    - Only runs on navigation, no continuous observers
 */
+
+const ACTIVE_ROUTES = ['#/home'];
+const NAV_DELAY_MS = 500;
+const OBSERVER_DELAY_MS = 500;
+
+function isActiveRoute() {
+    const hash = location.hash;
+    if (hash === '' || hash === '#/') return true;
+    return ACTIVE_ROUTES.some(route => hash.startsWith(route));
+}
+
+function shouldWork() {
+    return !document.hidden && isActiveRoute();
+}
 
 function ensureNewSeasonStyle() {
     if (document.getElementById('new-season-badge-style')) return;
@@ -37,6 +49,8 @@ function ensureNewSeasonStyle() {
     `;
     document.head.appendChild(style);
 }
+
+const CARD_SELECTOR = '.sections .card-withuserdata[data-type="Episode"]:not([data-new-season-badged="1"])';
 
 function extractSeasonEpisode(cardElement) {
     // Look for season/episode pattern in secondary text like "S1:E1" or "S2:E5"
@@ -88,10 +102,12 @@ function addNewBadgeToCard(cardElement) {
 }
 
 function processAllCardsWithRetry() {
+    if (!shouldWork()) return 0;
+
     ensureNewSeasonStyle();
 
     // Query cards in .sections containers only
-    const cards = document.querySelectorAll('.sections .card-withuserdata[data-type="Episode"]');
+    const cards = document.querySelectorAll(CARD_SELECTOR);
     let processed = 0;
 
     cards.forEach(card => {
@@ -105,6 +121,17 @@ function processAllCardsWithRetry() {
     return processed;
 }
 
+let observerTimer = null;
+const flagObserver = new MutationObserver(() => {
+    if (observerTimer !== null) return;
+    // Cheap guard first: nothing to do outside the home page.
+    if (!shouldWork()) return;
+    observerTimer = setTimeout(() => {
+        observerTimer = null;
+        processAllCardsWithRetry();
+    }, OBSERVER_DELAY_MS);
+});
+
 function init() {
     const interval = setInterval(() => {
         const hasSections = document.querySelector('.verticalSection');
@@ -113,7 +140,6 @@ function init() {
         console.debug('NewSeasonBadge: Initializing section buttons');
         processAllCardsWithRetry();
 
-        // Watch for DOM changes (language containers appearing)
         flagObserver.observe(document.body, {
             childList: true,
             subtree: true
@@ -121,11 +147,15 @@ function init() {
     }, 300);
 }
 
+// Debounced: one navigation fires several of the events below.
+let navTimer = null;
 const handleNavigation = () => {
-    console.debug('NewSeasonBadge: Navigation detected, re-processing cards');
-    setTimeout(() => {
+    clearTimeout(navTimer);
+    navTimer = setTimeout(() => {
+        navTimer = null;
+        console.debug('NewSeasonBadge: Navigation detected, re-processing cards');
         processAllCardsWithRetry();
-    }, 800);
+    }, NAV_DELAY_MS);
 };
 
 const originalPushState = history.pushState;
@@ -145,10 +175,5 @@ history.replaceState = function (...args) {
 window.addEventListener('hashchange', handleNavigation);
 window.addEventListener('popstate', handleNavigation);
 window.addEventListener('pageshow', handleNavigation);
-
-// MutationObserver to catch language containers appearing after cards
-const flagObserver = new MutationObserver(() => {
-    processAllCardsWithRetry();
-});
 
 init();

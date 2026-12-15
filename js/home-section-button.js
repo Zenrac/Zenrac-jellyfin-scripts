@@ -49,8 +49,16 @@ const DEFAULT_COUNT_SECTION = [
 ];
 const COUNT_SECTION = parseSectionSetting('data-count-section', null);
 const SECTION_SELECTOR = 'div.verticalSection, [data-section-id], [data-custom-section-id]';
+const INIT_POLL_MS = 300;
+const INIT_MAX_ATTEMPTS = 100;
+const NAV_DELAY_MS = 800;
+
 let sectionObserver = null;
 let sectionObserverTarget = null;
+let initTimer = null;
+let navTimer = null;
+let pendingNodes = new Set();
+let flushScheduled = false;
 
 function ensureCountStyle() {
     if (document.getElementById('section-count-style')) return;
@@ -299,16 +307,29 @@ function createHideButton(section, inline = false) {
     return hideBtn;
 }
 
-function init() {
-    const interval = setInterval(() => {
-        const hasTitleContainer = document.querySelector('.sectionTitleContainer');
-        if (!hasTitleContainer) return;
+function tryInit() {
+    if (!document.querySelector('.sectionTitleContainer')) return false;
 
-        clearInterval(interval);
-        console.debug('HomeSectionButton: Initializing section buttons');
-        addSectionButtons();
-        observeSectionChanges();
-    }, 300);
+    console.debug('HomeSectionButton: Initializing section buttons');
+    addSectionButtons();
+    observeSectionChanges();
+    return true;
+}
+
+// Only one init loop can exist at a time. It checks right away, then polls
+// until the section titles exist (or gives up; the next navigation restarts it).
+function init() {
+    if (initTimer !== null) return;
+    if (tryInit()) return;
+
+    let attempts = 0;
+    initTimer = setInterval(() => {
+        attempts += 1;
+        if (tryInit() || attempts >= INIT_MAX_ATTEMPTS) {
+            clearInterval(initTimer);
+            initTimer = null;
+        }
+    }, INIT_POLL_MS);
 }
 
 
@@ -376,6 +397,16 @@ function updateSectionButtonsForNode(node) {
     }
 }
 
+// Process all nodes added during a frame in one go.
+function flushPendingNodes() {
+    flushScheduled = false;
+    const nodes = pendingNodes;
+    pendingNodes = new Set();
+    nodes.forEach(node => {
+        if (node.isConnected) updateSectionButtonsForNode(node);
+    });
+}
+
 function observeSectionChanges() {
     if (typeof MutationObserver === 'undefined') return;
 
@@ -385,18 +416,28 @@ function observeSectionChanges() {
     sectionObserver?.disconnect();
     sectionObserver = new MutationObserver(mutations => {
         mutations.forEach(mutation => {
-            mutation.addedNodes.forEach(updateSectionButtonsForNode);
+            mutation.addedNodes.forEach(node => {
+                if (node.nodeType === 1) pendingNodes.add(node);
+            });
         });
+
+        if (pendingNodes.size && !flushScheduled) {
+            flushScheduled = true;
+            requestAnimationFrame(flushPendingNodes);
+        }
     });
     sectionObserver.observe(target, { childList: true, subtree: true });
     sectionObserverTarget = target;
 }
 
+// Debounced: one navigation fires several of the events below.
 const handleNavigation = () => {
-    console.debug('HomeSectionButton: Navigation detected, re-initializing after delay');
-    setTimeout(() => {
+    clearTimeout(navTimer);
+    navTimer = setTimeout(() => {
+        navTimer = null;
+        console.debug('HomeSectionButton: Navigation detected, re-initializing');
         init();
-    }, 800);
+    }, NAV_DELAY_MS);
 };
 
 const originalPushState = history.pushState;

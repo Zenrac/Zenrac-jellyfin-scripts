@@ -1,5 +1,6 @@
 /*
     Adds a "remove from Next Up" button to items in the Continue Watching / Next Up sections.
+
 */
 (() => {
     const WATCHING_SECTIONS = [
@@ -10,6 +11,14 @@
         '[data-section-id="nextUp"]',
         '[data-section-id="continueWatchingAndNextUp"]'
     ];
+    const CARD_SELECTOR = WATCHING_SECTIONS.map(s => `${s} .card[data-id]`).join(', ');
+    const ACTIVE_ROUTES = ['#/home'];
+
+    function isActiveRoute() {
+        const hash = location.hash;
+        if (hash === '' || hash === '#/') return true;
+        return ACTIVE_ROUTES.some(route => hash.startsWith(route));
+    }
 
     function getJERemove() {
         const JE = window.JellyfinEnhanced;
@@ -88,11 +97,12 @@
     }, true);
 
     function tick() {
-        const selector = WATCHING_SECTIONS.map(s => `${s} .card[data-id]`).join(', ');
+        if (document.hidden || !isActiveRoute()) return;
+
         const useJE = !!getJERemove();
         const mode = useJE ? 'je' : 'legacy';
 
-        document.querySelectorAll(selector).forEach(card => {
+        document.querySelectorAll(CARD_SELECTOR).forEach(card => {
             const existing = card.querySelector('.remove-continue-button');
             if (useJE && card.querySelector('.je-hide-btn:not(.je-already-hidden)')) {
                 existing?.remove();
@@ -135,6 +145,6 @@
         });
     }
 
-    // Start polling on load
-    setInterval(tick, 300);
+    // Start polling on load (cheap no-op outside the home page)
+    setInterval(tick, 500);
 })();

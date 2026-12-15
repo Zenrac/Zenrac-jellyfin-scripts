@@ -1,9 +1,23 @@
 /*
     Make HomeScreenSection's Upcomings clickable thanks to JE calendar API.
+
 */
 
 (function () {
   const LOG = "[ClickableUpcomings]";
+
+  // Routes (hash prefixes) where the Upcoming sections can appear.
+  const ACTIVE_ROUTES = ["#/home"];
+
+  function isActiveRoute() {
+    const hash = location.hash;
+    if (hash === "" || hash === "#/") return true;
+    return ACTIVE_ROUTES.some((route) => hash.startsWith(route));
+  }
+
+  function shouldWork() {
+    return !document.hidden && isActiveRoute();
+  }
 
   function norm(s) {
     return (s ?? "")
@@ -277,45 +291,67 @@
 
     let retryTimer = null;
     let reapplyTimer = null;
+    let upcomingContainer = null;
+    let observerTimer = null;
+
+    const getContainer = () => {
+      if (upcomingContainer?.isConnected && isVisible(upcomingContainer)) {
+        return upcomingContainer;
+      }
+      upcomingContainer = findContainer();
+      return upcomingContainer;
+    };
+
+    const stopRetry = () => {
+      if (!retryTimer) return;
+      clearInterval(retryTimer);
+      retryTimer = null;
+    };
 
     const startRetry = () => {
       if (retryTimer) return;
       let attempts = 0;
       console.debug(LOG, "retry started");
       retryTimer = setInterval(() => {
+        // Left the home page: stop. The observer picks things up when we come back.
+        if (!isActiveRoute()) {
+          console.debug(LOG, "retry stopped; not on home");
+          stopRetry();
+          return;
+        }
+        if (document.hidden) return;
+
         attempts += 1;
-        const container = findContainer();
+        const container = getContainer();
         if (container) {
           console.debug(LOG, "container found after retry:", attempts);
           linkCards(container, map);
-          clearInterval(retryTimer);
-          retryTimer = null;
+          stopRetry();
           return;
         }
         if (attempts >= 60) {
           console.debug(LOG, "retry stopped; container not found");
-          clearInterval(retryTimer);
-          retryTimer = null;
+          stopRetry();
         }
       }, 500);
     };
 
     const observer = new MutationObserver(() => {
-      if (!map) return;
-      const container = findContainer();
-      if (container) linkCards(container, map);
-    });
-
-    observer.observe(document.body, {
-      childList: true,
-      subtree: true
+      if (!map || observerTimer !== null) return;
+      if (!shouldWork()) return;
+      observerTimer = setTimeout(() => {
+        observerTimer = null;
+        if (!shouldWork()) return;
+        const container = getContainer();
+        if (container) linkCards(container, map);
+      }, 500);
     });
 
     const startReapply = () => {
       if (reapplyTimer) return;
       reapplyTimer = setInterval(() => {
-        if (!map) return;
-        const container = findContainer();
+        if (!map || !shouldWork()) return;
+        const container = getContainer();
         if (container) linkCards(container, map);
       }, 2000);
     };
@@ -325,10 +361,14 @@
       await waitForAuth();
       const events = await getArrEvents(start.toISOString(), end.toISOString());
       map = buildTitleToItemId(events);
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true
+      });
 
-      const container = findContainer();
+      const container = shouldWork() ? getContainer() : null;
       if (container) linkCards(container, map);
-      else startRetry();
+      else if (isActiveRoute()) startRetry();
       startReapply();
     } catch (e) {
       console.error(LOG, "error:", e);

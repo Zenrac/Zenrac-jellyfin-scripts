@@ -2,286 +2,236 @@
     Display video themes for items on their detail pages. Supports OP/ED ordering for anime.
 */
 
-if (!document.getElementById('themeVideoControlsFix')) {
-    const style = document.createElement('style');
-    style.id = 'themeVideoControlsFix';
-    style.textContent = `
-        video.themeVideo[controls]::-webkit-media-controls,
-        video.themeVideo[controls]::-webkit-media-controls-enclosure,
-        video.themeVideo[controls]::-webkit-media-controls-panel {
-            display: flex !important;
-        }
-    `;
-    document.head.appendChild(style);
-}
+(function () {
+    if (window.__videoThemesLoaded) return;
+    window.__videoThemesLoaded = true;
 
-let themeInterval = null;
-
-function initVideoThemes() {
-    const listChildrenElems = document.querySelectorAll('#listChildrenCollapsible');
-    const listChildren = Array.from(listChildrenElems).find(e => e.clientWidth !== 0 && e.clientHeight !== 0);
-    if (!listChildren) {
-        return;
+    if (!document.getElementById('themeVideoControlsFix')) {
+        const style = document.createElement('style');
+        style.id = 'themeVideoControlsFix';
+        style.textContent = `
+            video.themeVideo[controls]::-webkit-media-controls,
+            video.themeVideo[controls]::-webkit-media-controls-enclosure,
+            video.themeVideo[controls]::-webkit-media-controls-panel {
+                display: flex !important;
+            }
+        `;
+        document.head.appendChild(style);
     }
 
-    var existingElements = document.getElementById('videoThemesSection');
+    const GROUPS = [
+        { type: 'Opening', title: 'Openings' },
+        { type: 'Ending', title: 'Endings' },
+        { type: 'Theme Video', title: 'Video Themes' }
+    ];
 
-    if (existingElements) {
-        var isHidden = existingElements.clientWidth === 0 && existingElements.clientHeight === 0;
+    const getItemId = () => new URLSearchParams(location.hash.split('?')[1]).get('id');
+    const isVisible = el => el.clientWidth !== 0 || el.clientHeight !== 0;
+    const apiUrl = (path, params) => ApiClient.getUrl(path, params);
 
-        if (isHidden) {
-            document.querySelectorAll('#videoThemesSection').forEach(e => e.remove());
-        } else {
-            return;
-        }
+    function parseTheme(video, showTitle, apiKey) {
+        const m = video.Name.match(/\b(OPENING|OP|ENDING|ED)\s*([0-9]+)(?:[\s._-]*[\[(]?\s*v(?:ersion)?\s*([0-9]+)\s*[\])]?)?/i);
+        const type = !m ? 'Theme Video' : /^op/i.test(m[1]) ? 'Opening' : 'Ending';
+        const order = m ? parseInt(m[2], 10) : 999;
+        const version = m && m[3] ? parseInt(m[3], 10) : 0;
+        return {
+            type,
+            order,
+            version,
+            showTitle,
+            name: m ? `${type} ${order}${version ? ` v${version}` : ''}` : video.Name,
+            poster: apiUrl(`Items/${video.Id}/Images/Primary`, { fillHeight: 267, fillWidth: 474, quality: 96 }),
+            src: apiUrl(`Videos/${video.Id}/stream`, {
+                Static: true,
+                mediaSourceId: video.MediaSources?.[0]?.Id || video.Id,
+                api_key: apiKey
+            })
+        };
     }
 
-    const showTitleElems = document.querySelectorAll('h1.itemName.infoText.parentNameLast');
+    function showVideoPopup(playlist, startIndex) {
+        document.querySelectorAll('video, audio').forEach(media => media.pause());
 
-    let showTitleElem = null;
-    for (const elem of showTitleElems) {
-        const isHidden = elem.clientWidth === 0 && elem.clientHeight === 0;
-        if (!isHidden) {
-            showTitleElem = elem;
-            break;
-        }
-    }
-
-    if (!showTitleElem) {
-        return;
-    }
-
-    const showTitle = showTitleElem.textContent.trim();
-
-    const section = document.createElement('div');
-    section.id = 'videoThemesSection';
-    section.className = 'verticalSection detailVerticalSection';
-    section.innerHTML = `
-        <h2 class="sectionTitle sectionTitle-cards">
-            <span>Video Themes</span>
-        </h2>
-        <div id="themeContent" class="itemsContainer padded-right vertical-wrap" style="text-align:left"></div>
-    `;
-    listChildren.insertAdjacentElement('afterend', section);
-
-    function showVideoPopup(videoSrc, poster) {
-        document.querySelectorAll('video, audio').forEach(media => {
-            if (!media.paused) media.pause();
-        });
+        let index = startIndex;
 
         const overlay = document.createElement('div');
-        Object.assign(overlay.style, {
-            position: 'fixed',
-            inset: '0',
-            background: 'rgba(0,0,0,0.5)',
-            backdropFilter: 'blur(6px)',
-            display: 'flex',
-            justifyContent: 'center',
-            alignItems: 'center',
-            zIndex: '98',
-            opacity: '0',
-            transition: 'opacity 0.3s'
-        });
+        overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);backdrop-filter:blur(6px);display:flex;justify-content:center;align-items:center;z-index:98';
 
         const wrapper = document.createElement('div');
-        Object.assign(wrapper.style, {
-            width: '80%',
-            height: '80%',
-            borderRadius: '12px',
-            boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
-            overflow: 'hidden',
-            background: '#000',
-            transform: 'scale(0.8)',
-            transition: 'transform 0.3s'
-        });
-
-        const container = document.createElement('div');
-        container.className = 'themeVideoPlayerContainer';
-        container.style.width = '100%';
-        container.style.height = '100%';
+        wrapper.style.cssText = 'position:relative;width:80%;height:80%;border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,0.5);overflow:hidden;background:#000';
 
         const video = document.createElement('video');
         video.className = 'themeVideo';
-        video.src = videoSrc;
-        video.poster = poster;
-        video.autoplay = true;
         video.controls = true;
+        video.autoplay = true;
         video.playsInline = true;
-        video.setAttribute('webkit-playsinline', '');
         video.crossOrigin = 'anonymous';
-        video.style.width = '100%';
-        video.style.height = '100%';
-        video.style.objectFit = 'contain';
+        video.style.cssText = 'width:100%;height:100%;object-fit:contain';
 
-        container.appendChild(video);
-        wrapper.appendChild(container);
-        overlay.appendChild(wrapper);
-        document.body.appendChild(overlay);
+        const label = document.createElement('div');
+        label.style.cssText = 'position:absolute;top:0;left:0;right:0;padding:14px 18px;color:#fff;font-size:1.1em;background:linear-gradient(rgba(0,0,0,0.6),transparent);pointer-events:none';
 
-        requestAnimationFrame(() => {
-            overlay.style.opacity = '1';
-            wrapper.style.transform = 'scale(1)';
-        });
+        const navButton = (icon, side, step) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.innerHTML = `<span class="material-icons" aria-hidden="true">${icon}</span>`;
+            btn.style.cssText = `position:absolute;top:50%;${side}:16px;transform:translateY(-50%);width:48px;height:48px;border:none;border-radius:50%;background:rgba(0,0,0,0.55);color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center`;
+            btn.addEventListener('click', () => go(index + step));
+            return btn;
+        };
 
-        function close() {
+        const prevBtn = navButton('skip_previous', 'left', -1);
+        const nextBtn = navButton('skip_next', 'right', 1);
+
+        const go = i => {
+            const theme = playlist[i];
+            if (!theme) return;
+            index = i;
+            video.poster = theme.poster;
+            video.src = theme.src;
+            video.play().catch(() => {});
+            label.textContent = `${theme.showTitle} - ${theme.name}`;
+            prevBtn.style.display = playlist[i - 1] ? 'flex' : 'none';
+            nextBtn.style.display = playlist[i + 1] ? 'flex' : 'none';
+        };
+
+        const close = () => {
             video.pause();
             video.removeAttribute('src');
             video.load();
+            overlay.remove();
+            document.removeEventListener('keydown', onKey);
+        };
 
-            overlay.style.opacity = '0';
-            wrapper.style.transform = 'scale(0.8)';
-            setTimeout(() => overlay.remove(), 300);
-            document.removeEventListener('keydown', esc);
-        }
-
-        function esc(e) {
+        const onKey = e => {
             if (e.key === 'Escape') close();
-        }
+        };
 
         overlay.addEventListener('click', e => {
             if (e.target === overlay) close();
         });
-        document.addEventListener('keydown', esc);
+        document.addEventListener('keydown', onKey);
+
+        wrapper.append(video, label, prevBtn, nextBtn);
+        overlay.appendChild(wrapper);
+        document.body.appendChild(overlay);
+        go(startIndex);
     }
 
-    function parseThemeInfo(name) {
-        const m = name.match(/\b(OPENING|OP|ENDING|ED)\s*([0-9]+)(?:[\s._-]*[\[(]?\s*v(?:ersion)?\s*([0-9]+)\s*[\])]?)?/i);
-        if (!m) return { type: 'Theme Video', order: 999, version: null };
-        return {
-            type: m[1].toUpperCase() === 'OP' || m[1].toUpperCase() === 'OPENING' ? 'Opening' : 'Ending',
-            order: parseInt(m[2], 10),
-            version: m[3] ? parseInt(m[3], 10) : null
+    function createCard(theme, onOpen) {
+        const href = location.href;
+        const card = document.createElement('div');
+        card.className = 'card overflowBackdropCard card-hoverable card-withuserdata';
+        card.innerHTML = `
+            <div class="cardBox cardBox-bottompadded">
+                <div class="cardScalable">
+                    <div class="cardPadder cardPadder-backdrop lazy-hidden-children">
+                        <span class="cardImageIcon material-icons" aria-hidden="true">play_circle</span>
+                    </div>
+                    <a href="${href}" class="cardImageContainer coveredImage cardContent itemAction lazy blurhashed lazy-image-fadein-fast" data-action="link" style="background-image:url('${theme.poster}')"></a>
+                    <div class="cardOverlayContainer itemAction" data-action="link">
+                        <a href="${href}" class="cardImageContainer"></a>
+                        <button is="paper-icon-button-light" class="cardOverlayButton cardOverlayButton-hover itemAction paper-icon-button-light cardOverlayFab-primary" data-action="resume">
+                            <span class="material-icons cardOverlayButtonIcon cardOverlayButtonIcon-hover" aria-hidden="true">play_arrow</span>
+                        </button>
+                    </div>
+                </div>
+                <div class="cardText cardTextCentered cardText-first">
+                    <bdi><a href="${href}" class="itemAction textActionButton" data-action="link">${theme.showTitle}</a></bdi>
+                </div>
+                <div class="cardText cardTextCentered cardText-secondary">
+                    <bdi>${theme.name}</bdi>
+                </div>
+            </div>
+        `;
+
+        const open = e => {
+            e.preventDefault();
+            onOpen();
         };
+        card.querySelector('.cardOverlayButton').addEventListener('click', open);
+        card.querySelector('.cardImageContainer').addEventListener('click', open);
+        return card;
     }
 
-    function listItemThemes() {
-        const params = new URLSearchParams(location.hash.split('?')[1]);
-        const itemId = params.get('id');
-        if (!itemId) {
-            return;
-        }
+    function initVideoThemes() {
+        const itemId = getItemId();
+        if (!itemId) return true;
 
+        const existing = document.getElementById('videoThemesSection');
+        if (existing && isVisible(existing) && existing.dataset.itemId === itemId) return true;
+
+        const listChildren = Array.from(document.querySelectorAll('#listChildrenCollapsible')).find(isVisible);
+        const titleElem = Array.from(document.querySelectorAll('h1.itemName.infoText.parentNameLast')).find(isVisible);
         const apiKey = window.ApiClient?.accessToken();
-        if (!apiKey) {
-            return;
-        }
+        if (!listChildren || !titleElem || !apiKey) return false;
 
-        const baseUrl = location.origin;
-        const url = `${baseUrl}/Items/${itemId}/ThemeMedia?ApiKey=${apiKey}`;
+        document.querySelectorAll('#videoThemesSection').forEach(e => e.remove());
 
-        fetch(url)
+        const showTitle = titleElem.textContent.trim();
+        const section = document.createElement('div');
+        section.id = 'videoThemesSection';
+        section.dataset.itemId = itemId;
+        listChildren.insertAdjacentElement('afterend', section);
+
+        fetch(apiUrl(`Items/${itemId}/ThemeMedia`, { ApiKey: apiKey }))
             .then(r => r.json())
             .then(data => {
-                const container = document.getElementById('themeContent');
-                container.innerHTML = '';
+                if (getItemId() !== itemId) {
+                    section.remove();
+                    return;
+                }
 
-                const videos = (data.ThemeVideosResult?.Items || [])
+                const themes = (data.ThemeVideosResult?.Items || [])
                     .filter(v => v.MediaType !== 'Audio')
-                    .map(v => {
-                        const info = parseThemeInfo(v.Name);
-                        return { ...v, _type: info.type, _order: info.order, _version: info.version };
-                    })
-                    .sort((a, b) => {
-                        if (a._type !== b._type) {
-                            return a._type === 'Opening' ? -1 : 1;
-                        }
-                        return a._order - b._order || (a._version ?? 0) - (b._version ?? 0);
-                    });
+                    .map(v => parseTheme(v, showTitle, apiKey))
+                    .sort((a, b) => a.order - b.order || a.version - b.version);
 
-                videos.forEach(item => {
-                    const poster = `${baseUrl}/Items/${item.Id}/Images/Primary?fillHeight=267&fillWidth=474&quality=96`;
-                    const mediaSourceId = item.MediaSources?.[0]?.Id || item.Id;
-                    const stream = `${baseUrl}/Videos/${item.Id}/stream.webm?Static=true&mediaSourceId=${mediaSourceId}&ApiKey=${apiKey}`;
+                const groups = GROUPS
+                    .map(g => ({ title: g.title, items: themes.filter(t => t.type === g.type) }))
+                    .filter(g => g.items.length);
 
-                    const card = document.createElement('div');
-                    card.className = 'card overflowBackdropCard card-hoverable card-withuserdata';
-                    card.innerHTML = `
-                        <div class="cardBox cardBox-bottompadded">
-                            <div class="cardScalable">
-                                <div class="cardPadder cardPadder-backdrop lazy-hidden-children">
-                                    <span class="cardImageIcon material-icons" aria-hidden="true">play_circle</span>
-                                </div>
-                                <canvas aria-hidden="true" width="20" height="20" class="blurhash-canvas lazy-hidden"></canvas>
-                                <a href="${document.location.href}" class="cardImageContainer coveredImage cardContent itemAction lazy blurhashed lazy-image-fadein-fast" data-action="link" style="background-image:url('${poster}')"></a>
-                                <div class="cardOverlayContainer itemAction" data-action="link">
-                                    <a href="${document.location.href}" class="cardImageContainer"></a>
-                                    <button is="paper-icon-button-light" class="cardOverlayButton cardOverlayButton-hover itemAction paper-icon-button-light cardOverlayFab-primary" data-action="resume">
-                                        <span class="material-icons cardOverlayButtonIcon cardOverlayButtonIcon-hover" aria-hidden="true">play_arrow</span>
-                                    </button>
-                                </div>
-                            </div>
-                            <div class="cardText cardTextCentered cardText-first">
-                                <bdi>
-                                    <a href="${document.location.href}" class="itemAction textActionButton" data-action="link">${showTitle}</a>
-                                </bdi>
-                            </div>
-                            <div class="cardText cardTextCentered cardText-secondary">
-                                <bdi>${item._type} ${item._order !== 999 ? item._order : ''}${item._version ? ` v${item._version}` : ''}</bdi>
-                            </div>
-                        </div>
+                if (!groups.length) {
+                    section.remove();
+                    return;
+                }
+
+                const playlist = groups.flatMap(g => g.items);
+
+                groups.forEach(({ title, items }) => {
+                    const group = document.createElement('div');
+                    group.className = 'verticalSection detailVerticalSection';
+                    group.innerHTML = `
+                        <h2 class="sectionTitle sectionTitle-cards"><span>${title}</span></h2>
+                        <div class="itemsContainer padded-right vertical-wrap" style="text-align:left"></div>
                     `;
-
-                    const open = e => {
-                        e.preventDefault();
-                        showVideoPopup(stream, poster);
-                    };
-
-                    card.querySelector('.cardOverlayButton').addEventListener('click', open);
-                    card.querySelector('.cardImageContainer').addEventListener('click', open);
-
-                    container.appendChild(card);
+                    items.forEach(theme => {
+                        const card = createCard(theme, () => showVideoPopup(playlist, playlist.indexOf(theme)));
+                        group.lastElementChild.appendChild(card);
+                    });
+                    section.appendChild(group);
                 });
-
-                if (!videos.length) {
-                    container.textContent = 'No video themes found.';
-                }
-
-                if (themeInterval) {
-                    clearInterval(themeInterval);
-                    themeInterval = null;
-                }
             })
-            .catch(err => console.error('Error fetching theme videos:', err));
+            .catch(err => {
+                console.error('Error fetching theme videos:', err);
+                section.remove();
+            });
+
+        return true;
     }
 
-    listItemThemes();
-}
+    let timer = 0;
 
-function startThemePolling() {
-    if (themeInterval) return;
-    themeInterval = setInterval(() => {
-        initVideoThemes();
-    }, 500);
-}
-
-startThemePolling();
-
-const originalPushState = history.pushState;
-history.pushState = function (...args) {
-    const result = originalPushState.apply(this, args);
-    if (themeInterval) {
-        clearInterval(themeInterval);
-        themeInterval = null;
+    function scheduleInit() {
+        clearTimeout(timer);
+        let tries = 0;
+        const tick = () => {
+            if (!location.hash.startsWith('#/details')) return;
+            if (!initVideoThemes() && ++tries < 50) timer = setTimeout(tick, 200);
+        };
+        tick();
     }
-    startThemePolling();
-    return result;
-};
 
-const originalReplaceState = history.replaceState;
-history.replaceState = function (...args) {
-    const result = originalReplaceState.apply(this, args);
-    if (themeInterval) {
-        clearInterval(themeInterval);
-        themeInterval = null;
-    }
-    startThemePolling();
-    return result;
-};
-
-window.addEventListener('hashchange', () => {
-    if (themeInterval) {
-        clearInterval(themeInterval);
-        themeInterval = null;
-    }
-    startThemePolling();
-});
+    document.addEventListener('viewshow', scheduleInit);
+    scheduleInit();
+})();
