@@ -105,14 +105,13 @@ function getSectionItemCount(section) {
 }
 
 function getSectionItemLimit(sectionConfig) {
-    const itemLimit = Number(sectionConfig?.itemLimit);
-    if (Number.isFinite(itemLimit) && itemLimit > 0) return itemLimit;
-
     const queryLimits = (sectionConfig?.queries || [])
         .map(query => Number(query?.queryOptions?.Limit))
         .filter(limit => Number.isFinite(limit) && limit > 0);
-    const totalQueryLimit = queryLimits.reduce((total, limit) => total + limit, 0);
-    return totalQueryLimit > 0 ? totalQueryLimit : null;
+    if (queryLimits.length) return Math.max(...queryLimits);
+
+    const itemLimit = Number(sectionConfig?.itemLimit);
+    return Number.isFinite(itemLimit) && itemLimit > 0 ? itemLimit : null;
 }
 
 function findKefinSectionConfig(groups, sectionId) {
