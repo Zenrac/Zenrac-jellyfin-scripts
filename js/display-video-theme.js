@@ -29,17 +29,53 @@
     const isVisible = el => el.clientWidth !== 0 || el.clientHeight !== 0;
     const apiUrl = (path, params) => ApiClient.getUrl(path, params);
 
+    function parseSeason(name, themeIndex) {
+        const prefix = name.slice(0, themeIndex);
+        const seasonMatches = [...prefix.matchAll(/(?:Season[\s._-]*|S)(\d+)/gi)];
+        const seasonMatch = seasonMatches[seasonMatches.length - 1];
+        const season = seasonMatch ? parseInt(seasonMatch[1], 10) : 1;
+        const suffix = seasonMatch
+            ? prefix.slice(seasonMatch.index + seasonMatch[0].length).replace(/^[\s._-]+|[\s._-]+$/g, '')
+            : prefix;
+        const partMatch = suffix.match(/(part|cour)[\s._-]*(\d+)/i);
+        const part = partMatch
+            ? parseInt(partMatch[2], 10)
+            : /kouhen/i.test(suffix) ? 2 : /zenpen/i.test(suffix) ? 1 : 0;
+        const partLabel = partMatch ? `${/^cour$/i.test(partMatch[1]) ? 'Cour' : 'Part'} ${part}` : '';
+        const remainder = partMatch
+            ? `${suffix.slice(0, partMatch.index)} ${suffix.slice(partMatch.index + partMatch[0].length)}`
+            : suffix;
+        const suffixLabel = seasonMatch
+            ? remainder.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim()
+            : !partMatch ? suffix.match(/kouhen|zenpen/i)?.[0] || '' : '';
+        const qualifier = [suffixLabel, partLabel].filter(Boolean).join(' ');
+        const hasSeasonLabel = seasonMatch || qualifier;
+
+        return {
+            season,
+            part,
+            qualifier,
+            label: hasSeasonLabel ? `S${season}${qualifier ? ` ${qualifier}` : ''}` : ''
+        };
+    }
+
     function parseTheme(video, showTitle, apiKey) {
         const m = video.Name.match(/\b(OPENING|OP|ENDING|ED)\s*([0-9]+)(?:[\s._-]*[\[(]?\s*v(?:ersion)?\s*([0-9]+)\s*[\])]?)?/i);
+        const season = parseSeason(video.Name, m ? m.index : video.Name.length);
         const type = !m ? 'Theme Video' : /^op/i.test(m[1]) ? 'Opening' : 'Ending';
         const order = m ? parseInt(m[2], 10) : 999;
         const version = m && m[3] ? parseInt(m[3], 10) : 0;
+        const shortName = m ? `${type} ${order}${version ? ` v${version}` : ''}` : video.Name;
         return {
             type,
+            season: season.season,
+            part: season.part,
+            qualifier: season.qualifier,
+            seasonLabel: season.label,
             order,
             version,
             showTitle,
-            name: m ? `${type} ${order}${version ? ` v${version}` : ''}` : video.Name,
+            name: shortName,
             poster: apiUrl(`Items/${video.Id}/Images/Primary`, { fillHeight: 267, fillWidth: 474, quality: 96 }),
             src: apiUrl(`Videos/${video.Id}/stream`, {
                 Static: true,
@@ -90,7 +126,7 @@
             video.poster = theme.poster;
             video.src = theme.src;
             video.play().catch(() => {});
-            label.textContent = `${theme.showTitle} - ${theme.name}`;
+            label.textContent = `${theme.showTitle}${theme.seasonLabel ? ` ${theme.seasonLabel}` : ''} - ${theme.name}`;
             prevBtn.style.display = playlist[i - 1] ? 'flex' : 'none';
             nextBtn.style.display = playlist[i + 1] ? 'flex' : 'none';
         };
@@ -185,30 +221,68 @@
                 const themes = (data.ThemeVideosResult?.Items || [])
                     .filter(v => v.MediaType !== 'Audio')
                     .map(v => parseTheme(v, showTitle, apiKey))
-                    .sort((a, b) => a.order - b.order || a.version - b.version);
+                    .sort((a, b) =>
+                        a.season - b.season ||
+                        a.part - b.part ||
+                        a.qualifier.localeCompare(b.qualifier) ||
+                        a.order - b.order ||
+                        a.version - b.version);
 
+                const seasonKey = theme => `${theme.season}|${theme.part}|${theme.qualifier}`;
+                const showSeasons = themes.some(theme => theme.seasonLabel);
                 const groups = GROUPS
-                    .map(g => ({ title: g.title, items: themes.filter(t => t.type === g.type) }))
-                    .filter(g => g.items.length);
+                    .map(group => ({
+                        type: group.type,
+                        title: group.title,
+                        items: themes.filter(theme => theme.type === group.type)
+                    }))
+                    .filter(group => group.items.length);
 
                 if (!groups.length) {
                     section.remove();
                     return;
                 }
 
-                const playlist = groups.flatMap(g => g.items);
+                const playlist = groups.flatMap(group => group.items);
 
-                groups.forEach(({ title, items }) => {
+                groups.forEach(({ type, title, items }) => {
                     const group = document.createElement('div');
                     group.className = 'verticalSection detailVerticalSection';
-                    group.innerHTML = `
-                        <h2 class="sectionTitle sectionTitle-cards"><span>${title}</span></h2>
-                        <div class="itemsContainer padded-right vertical-wrap" style="text-align:left"></div>
-                    `;
+                    group.innerHTML = `<h2 class="sectionTitle sectionTitle-cards"><span>${title}</span></h2>`;
+
+                    const buckets = [];
                     items.forEach(theme => {
-                        const card = createCard(theme, () => showVideoPopup(playlist, playlist.indexOf(theme)));
-                        group.lastElementChild.appendChild(card);
+                        const key = seasonKey(theme);
+                        let bucket = buckets[buckets.length - 1];
+                        if (!bucket || bucket.key !== key) {
+                            bucket = { key, label: theme.seasonLabel || 'S1', items: [] };
+                            buckets.push(bucket);
+                        }
+                        bucket.items.push(theme);
                     });
+
+                    buckets.forEach(bucket => {
+                        if (showSeasons && type !== 'Theme Video') {
+                            const subtitle = document.createElement('h3');
+                            subtitle.className = 'sectionTitle';
+                            subtitle.style.cssText = 'font-size:1em;opacity:0.7;margin:0.8em 0 0.4em';
+                            subtitle.textContent = bucket.label;
+                            group.appendChild(subtitle);
+                        }
+
+                        const container = document.createElement('div');
+                        container.className = 'itemsContainer padded-right vertical-wrap';
+                        container.style.textAlign = 'left';
+
+                        bucket.items.forEach(theme => {
+                            container.appendChild(
+                                createCard(theme, () => showVideoPopup(playlist, playlist.indexOf(theme)))
+                            );
+                        });
+
+                        group.appendChild(container);
+                    });
+
                     section.appendChild(group);
                 });
             })
