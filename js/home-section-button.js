@@ -99,9 +99,18 @@ function ensureCountStyle() {
     document.head.appendChild(style);
 }
 
+const HIDDEN_CARD_SELECTOR = '.je-hidden';
+
+function isCardVisible(card) {
+    return !card.closest(HIDDEN_CARD_SELECTOR) && card.offsetParent !== null;
+}
+
+function getSectionCards(section) {
+    return Array.from(section.querySelectorAll('.card:not(.cardPlaceholder)'));
+}
+
 function getSectionItemCount(section) {
-    const cards = section.querySelectorAll('.card:not(.cardPlaceholder)');
-    return Array.from(cards).filter(card => card.offsetParent !== null).length;
+    return getSectionCards(section).filter(isCardVisible).length;
 }
 
 function getSectionItemLimit(sectionConfig) {
@@ -170,9 +179,15 @@ function updateSectionCount(section, options = {}) {
     const { retryIfZero = false } = options;
     const count = getSectionItemCount(section);
     const limit = getKefinSectionLimit(section);
-    const isAtLimit = limit !== null && count >= limit;
+    const total = getSectionCards(section).length;
+    const hiddenCount = total - count;
+    const isAtLimit = limit !== null && total >= limit;
     badge.textContent = isAtLimit ? `${count}+` : `${count}`;
-    badge.title = isAtLimit ? `At least ${count} items (KefinTweaks limit: ${limit})` : `${count} items`;
+    const details = [];
+    if (hiddenCount > 0) details.push(`${hiddenCount} hidden`);
+    if (isAtLimit) details.push(`KefinTweaks limit: ${limit}`);
+    const label = isAtLimit ? `At least ${count} items` : `${count} items`;
+    badge.title = details.length ? `${label} (${details.join(', ')})` : label;
 
     if (!retryIfZero) return;
 
@@ -237,7 +252,7 @@ function createDiceButton(section, inline = false) {
 
     randomBtn.addEventListener('click', e => {
         const visibleCards = [...section.querySelectorAll('.card-withuserdata')]
-            .filter(card => card.offsetParent !== null);
+            .filter(isCardVisible);
 
         if (!visibleCards.length) return;
 
@@ -396,6 +411,18 @@ function updateSectionButtonsForNode(node) {
     }
 }
 
+const pendingRecounts = new Set();
+
+function scheduleRecount(section) {
+    if (!pendingRecounts.size) {
+        requestAnimationFrame(() => {
+            pendingRecounts.forEach(s => updateSectionCount(s));
+            pendingRecounts.clear();
+        });
+    }
+    pendingRecounts.add(section);
+}
+
 // Process all nodes added during a frame in one go.
 function flushPendingNodes() {
     flushScheduled = false;
@@ -415,6 +442,13 @@ function observeSectionChanges() {
     sectionObserver?.disconnect();
     sectionObserver = new MutationObserver(mutations => {
         mutations.forEach(mutation => {
+            if (mutation.type === 'attributes') {
+                if (mutation.target.matches('.card')) {
+                    const section = mutation.target.closest(SECTION_SELECTOR);
+                    if (section?._countBadge) scheduleRecount(section);
+                }
+                return;
+            }
             mutation.addedNodes.forEach(node => {
                 if (node.nodeType === 1) pendingNodes.add(node);
             });
@@ -425,7 +459,12 @@ function observeSectionChanges() {
             requestAnimationFrame(flushPendingNodes);
         }
     });
-    sectionObserver.observe(target, { childList: true, subtree: true });
+    sectionObserver.observe(target, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['class', 'style']
+    });
     sectionObserverTarget = target;
 }
 
