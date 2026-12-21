@@ -66,6 +66,7 @@
         const order = m ? parseInt(m[2], 10) : 999;
         const version = m && m[3] ? parseInt(m[3], 10) : 0;
         const shortName = m ? `${type} ${order}${version ? ` v${version}` : ''}` : video.Name;
+        const baseName = m ? `${type} ${order}` : video.Name;
         return {
             type,
             season: season.season,
@@ -74,6 +75,7 @@
             seasonLabel: season.label,
             order,
             version,
+            baseName,
             showTitle,
             name: shortName,
             poster: apiUrl(`Items/${video.Id}/Images/Primary`, { fillHeight: 267, fillWidth: 474, quality: 96 }),
@@ -105,7 +107,12 @@
         video.style.cssText = 'width:100%;height:100%;object-fit:contain';
 
         const label = document.createElement('div');
-        label.style.cssText = 'position:absolute;top:0;left:0;right:0;padding:14px 18px;color:#fff;font-size:1.1em;background:linear-gradient(rgba(0,0,0,0.6),transparent);pointer-events:none';
+        label.style.cssText = 'position:absolute;top:0;left:0;right:0;padding:14px 18px;color:#fff;font-size:1.1em;background:linear-gradient(rgba(0,0,0,0.6),transparent);display:flex;justify-content:space-between;align-items:center;gap:12px;pointer-events:none';
+        const labelText = document.createElement('span');
+
+        const versionSelect = document.createElement('select');
+        versionSelect.setAttribute('aria-label', 'Theme version');
+        versionSelect.style.cssText = 'max-width:35%;padding:6px 10px;border:0;border-radius:6px;background:rgba(0,0,0,0.75);color:#fff;font-size:0.85em;pointer-events:auto';
 
         const navButton = (icon, side, step) => {
             const btn = document.createElement('button');
@@ -120,16 +127,43 @@
         const nextBtn = navButton('skip_next', 'right', 1);
 
         const go = i => {
-            const theme = playlist[i];
-            if (!theme) return;
+            const group = playlist[i];
+            if (!group) return;
             index = i;
+            const selectedVersion = group.selectedVersion || 0;
+            versionSelect.replaceChildren();
+            group.versions.forEach((theme, versionIndex) => {
+                const option = document.createElement('option');
+                option.value = String(versionIndex);
+                option.textContent = theme.versionLabel;
+                versionSelect.appendChild(option);
+            });
+            versionSelect.value = String(selectedVersion);
+            versionSelect.hidden = group.versions.length < 2;
+
+            const theme = group.versions[selectedVersion];
             video.poster = theme.poster;
             video.src = theme.src;
             video.play().catch(() => {});
-            label.textContent = `${theme.showTitle}${theme.seasonLabel ? ` ${theme.seasonLabel}` : ''} - ${theme.name}`;
+            const versionLabel = group.versions.length === 1 && theme.version ? ` v${theme.version}` : '';
+            labelText.textContent = `${theme.showTitle}${theme.seasonLabel ? ` ${theme.seasonLabel}` : ''} - ${group.name}${versionLabel}`;
             prevBtn.style.display = playlist[i - 1] ? 'flex' : 'none';
             nextBtn.style.display = playlist[i + 1] ? 'flex' : 'none';
         };
+
+        video.addEventListener('ended', () => {
+            if (playlist[index + 1]) go(index + 1);
+        });
+
+        versionSelect.addEventListener('change', () => {
+            const group = playlist[index];
+            if (!group) return;
+            group.selectedVersion = Number(versionSelect.value);
+            const theme = group.versions[group.selectedVersion];
+            video.poster = theme.poster;
+            video.src = theme.src;
+            video.play().catch(() => {});
+        });
 
         const close = () => {
             video.pause();
@@ -148,6 +182,7 @@
         });
         document.addEventListener('keydown', onKey);
 
+        label.append(labelText, versionSelect);
         wrapper.append(video, label, prevBtn, nextBtn);
         overlay.appendChild(wrapper);
         document.body.appendChild(overlay);
@@ -156,6 +191,9 @@
 
     function createCard(theme, onOpen) {
         const href = location.href;
+        const subtitle = theme.versions.length > 1
+            ? `${theme.name} (${theme.versions.length} versions)`
+            : theme.versions[0].name;
         const card = document.createElement('div');
         card.className = 'card overflowBackdropCard card-hoverable card-withuserdata';
         card.innerHTML = `
@@ -176,7 +214,7 @@
                     <bdi><a href="${href}" class="itemAction textActionButton" data-action="link">${theme.showTitle}</a></bdi>
                 </div>
                 <div class="cardText cardTextCentered cardText-secondary">
-                    <bdi>${theme.name}</bdi>
+                    <bdi>${subtitle}</bdi>
                 </div>
             </div>
         `;
@@ -188,6 +226,41 @@
         card.querySelector('.cardOverlayButton').addEventListener('click', open);
         card.querySelector('.cardImageContainer').addEventListener('click', open);
         return card;
+    }
+
+    function groupThemeVersions(themes) {
+        const groups = new Map();
+        themes.forEach(theme => {
+            const identity = JSON.stringify([
+                theme.type,
+                theme.season,
+                theme.part,
+                theme.qualifier,
+                theme.type === 'Theme Video' ? theme.name : theme.order
+            ]);
+            let group = groups.get(identity);
+            if (!group) {
+                group = { ...theme, name: theme.baseName, versions: [], selectedVersion: 0 };
+                groups.set(identity, group);
+            }
+            group.versions.push(theme);
+        });
+        return [...groups.values()].map(group => {
+            const originalCount = group.versions.filter(theme => theme.version === 0).length;
+            let originalIndex = 0;
+            group.versions = group.versions.map(theme => {
+                if (theme.version > 0) {
+                    return { ...theme, versionLabel: `v${theme.version}` };
+                }
+
+                originalIndex++;
+                return {
+                    ...theme,
+                    versionLabel: originalCount > 1 && originalIndex > 1 ? `Part ${originalIndex}` : 'Original'
+                };
+            });
+            return group;
+        });
     }
 
     function initVideoThemes() {
@@ -234,7 +307,7 @@
                     .map(group => ({
                         type: group.type,
                         title: group.title,
-                        items: themes.filter(theme => theme.type === group.type)
+                        items: groupThemeVersions(themes.filter(theme => theme.type === group.type))
                     }))
                     .filter(group => group.items.length);
 

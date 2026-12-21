@@ -102,22 +102,21 @@
     }
 
     function readCollapsedState(section) {
-        if (section.dataset.zenrafynCastCollapsed === "true") return true;
-        if (section.dataset.zenrafynCastCollapsed === "false") return false;
-
         try {
-            const value = localStorage.getItem(getStorageKey(section));
-            if (value === "true") return true;
-            if (value === "false") return false;
+            return localStorage.getItem(getStorageKey(section)) !== "false";
         } catch (_) {
-            // Ignore storage errors and use the default state.
+            return section.dataset.zenrafynCastCollapsed !== "false";
         }
-        return true;
     }
 
     function saveCollapsedState(section, collapsed) {
         try {
-            localStorage.setItem(getStorageKey(section), collapsed ? "true" : "false");
+            const key = getStorageKey(section);
+            if (collapsed) {
+                localStorage.removeItem(key);
+            } else {
+                localStorage.setItem(key, "false");
+            }
         } catch (_) {
             // Ignore storage errors.
         }
@@ -146,7 +145,7 @@
         return true;
     }
 
-    function setCollapsed(section, button, collapsed, label) {
+    function setCollapsed(section, button, collapsed, label, persist = false) {
         const titleContainer = findTitleContainer(section);
         const contentNodes = getContentNodes(section, titleContainer, button);
         const scrollButtons = getScrollButtons(section, titleContainer);
@@ -170,7 +169,7 @@
         const collapsedState = collapsed ? "true" : "false";
         const stateChanged = section.dataset.zenrafynCastCollapsed !== collapsedState;
         section.dataset.zenrafynCastCollapsed = collapsedState;
-        if (stateChanged) saveCollapsedState(section, collapsed);
+        if (persist && stateChanged) saveCollapsedState(section, collapsed);
     }
 
     function setupSection(section, label) {
@@ -199,7 +198,7 @@
 
             button.addEventListener("click", () => {
                 const isCollapsed = section.classList.contains("zenrafyn-cast-collapsed");
-                setCollapsed(section, button, !isCollapsed, label);
+                setCollapsed(section, button, !isCollapsed, label, true);
             });
         }
 
